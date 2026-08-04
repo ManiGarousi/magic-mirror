@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0b0312" />
-  <title>Magic Mirror</title>
+  <title>Magic Mirror v5</title>
   <style>
     :root {
       color-scheme: dark;
@@ -245,6 +245,38 @@
     }
     .dock-button.ask { color: #2a1605; background: linear-gradient(135deg, var(--gold-soft), var(--gold)); }
     .dock-button.listening { background: var(--red); animation: pulse 1s infinite; }
+    .dock-button.unsupported { opacity: .72; }
+
+    .suggestion-panel {
+      position: absolute;
+      z-index: 10;
+      left: 7%;
+      right: 7%;
+      bottom: 154px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      align-items: center;
+      gap: 8px;
+      padding: 10px;
+      border: 1px solid rgba(239,196,93,.38);
+      border-radius: 15px;
+      background: rgba(15,5,24,.94);
+      backdrop-filter: blur(11px);
+      box-shadow: 0 14px 34px rgba(0,0,0,.34);
+    }
+    .suggestion-panel[hidden] { display: none; }
+    .suggestion-text { min-width: 0; line-height: 1.45; font-weight: 700; }
+    .suggestion-panel button {
+      min-width: 64px;
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid rgba(255,255,255,.16);
+      color: white;
+      background: rgba(255,255,255,.09);
+      cursor: pointer;
+      font-weight: 700;
+    }
+    .suggestion-panel .yes { color: #1b0d02; background: var(--gold); }
 
     .scene-overlay {
       position: absolute;
@@ -420,28 +452,37 @@
       .mirror-frame { width: 100%; height: calc(100dvh - 71px); min-height: 560px; padding: 10px; border-radius: 32px; }
       .mirror-surface { height: 100%; min-height: 0; aspect-ratio: auto; border-radius: 25px; }
       .magic-message { left: 5%; right: 5%; bottom: 91px; font-size: 14px; }
-      .question-dock { left: 3%; right: 3%; bottom: 2.5%; grid-template-columns: minmax(0, 1fr) auto auto; }
-      .language-select { grid-row: 1; grid-column: 2; width: 58px; padding: 0 4px; }
-      .dock-button.ask { grid-column: 3; }
-      .dock-button.mic { grid-column: 3; grid-row: 2; display: none; }
-      .question-dock input { grid-column: 1; }
-      .question-dock::after {
-        content: "Tap the mic language, then use the microphone in supported browsers.";
-        grid-column: 1 / -1;
-        color: #9f91aa;
-        font-size: 10px;
-        display: none;
+      .question-dock {
+        left: 3%; right: 3%; bottom: 2.5%;
+        grid-template-columns: minmax(0, 1fr) 58px 46px 46px;
+        gap: 6px;
       }
-      .scene-overlay { padding: 22px 16px 150px; }
+      .question-dock input { grid-column: 1 / -1; grid-row: 1; }
+      .language-select { grid-column: 2; grid-row: 2; width: 58px; padding: 0 4px; }
+      .dock-button.mic { grid-column: 3; grid-row: 2; display: inline-grid; place-items: center; }
+      .dock-button.ask { grid-column: 4; grid-row: 2; }
+      .question-dock::before {
+        content: "Voice:";
+        grid-column: 1; grid-row: 2;
+        align-self: center;
+        padding-left: 5px;
+        color: #b9aabd;
+        font-size: 12px;
+      }
+      .suggestion-panel { left: 5%; right: 5%; bottom: 164px; grid-template-columns: 1fr auto auto; font-size: 13px; }
+      .scene-overlay { padding: 22px 16px 166px; }
       .scene-card { width: min(340px, 92%); }
       .scene-card img { width: min(245px, 72vw); }
     }
 
     @media (max-width: 460px) {
-      .question-dock { grid-template-columns: minmax(0, 1fr) 52px 46px; gap: 6px; padding: 7px; }
+      .question-dock { grid-template-columns: minmax(0, 1fr) 54px 44px 44px; gap: 5px; padding: 7px; }
       .question-dock input { height: 44px; padding: 0 10px; font-size: 14px; }
       .language-select, .dock-button { height: 44px; }
-      .magic-message { bottom: 86px; }
+      .language-select { width: 54px; }
+      .magic-message { bottom: 137px; }
+      .suggestion-panel { bottom: 205px; grid-template-columns: 1fr 56px 56px; }
+      .suggestion-panel button { min-width: 0; }
     }
   </style>
 </head>
@@ -473,6 +514,12 @@
         </div>
 
         <div id="magicMessage" class="magic-message" aria-live="polite">Loading the magic…</div>
+
+        <div id="suggestionPanel" class="suggestion-panel" hidden aria-live="polite">
+          <div id="suggestionText" class="suggestion-text" dir="auto"></div>
+          <button id="suggestYesBtn" class="yes" type="button">Yes</button>
+          <button id="suggestNoBtn" type="button">No</button>
+        </div>
 
         <div class="question-dock">
           <input id="questionInput" type="text" dir="auto" autocomplete="off"
@@ -567,7 +614,7 @@
     const SCENES = [
       {
         id: "fairest",
-        keywords: ["fairest", "most beautiful", "prettiest", "beautiful person", "who is the most beautiful", "زیباترین", "خوشگل ترین", "خوشگل‌ترین", "قشنگ ترین", "قشنگ‌ترین", "زیبا ترین", "زیباترینه"],
+        keywords: ["fairest", "most beautiful", "prettiest", "beautiful person", "who is the most beautiful", "who looks best", "best looking", "show me the beautiful one", "beauty", "pretty", "beautiful", "زیباترین", "خوشگل ترین", "خوشگل‌ترین", "قشنگ ترین", "قشنگ‌ترین", "زیبا ترین", "زیباترینه", "کی از همه زیباتره", "کی خوشگل تره", "کی خوشگل‌تره", "خوشگل", "قشنگ", "زیبا", "خوش قیافه", "خوش‌قیافه"],
         en: {
           intro: "Let me search every kingdom…",
           winner: "I found the answer! The fairest of them all is {name}!",
@@ -645,8 +692,8 @@
       "https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/weights"
     ];
     const DETECTION_INTERVAL_MS = 180;
-    const VOICE_SILENCE_MS = 2800;
-    const VOICE_MAX_LISTEN_MS = 18000;
+    const VOICE_SILENCE_MS = 3600;
+    const VOICE_MAX_LISTEN_MS = 24000;
     const SPEECH_PAUSE_MS = 650;
     const STORAGE = {
       name: "magicMirror.name",
@@ -667,6 +714,7 @@
       startCameraBtn: $("startCameraBtn"), startCameraMainBtn: $("startCameraMainBtn"), switchCameraBtn: $("switchCameraBtn"),
       video: $("video"), overlay: $("overlay"), mirrorSurface: $("mirrorSurface"), cameraPlaceholder: $("cameraPlaceholder"), magicMessage: $("magicMessage"),
       questionInput: $("questionInput"), speechLanguage: $("speechLanguage"), micBtn: $("micBtn"), askBtn: $("askBtn"),
+      suggestionPanel: $("suggestionPanel"), suggestionText: $("suggestionText"), suggestYesBtn: $("suggestYesBtn"), suggestNoBtn: $("suggestNoBtn"),
       sceneOverlay: $("sceneOverlay"), sceneCard: $("sceneCard"), sceneImage: $("sceneImage"), sceneName: $("sceneName"), sceneResult: $("sceneResult"), sceneCloseBtn: $("sceneCloseBtn"),
       matchThreshold: $("matchThreshold"), thresholdValue: $("thresholdValue"), modelStatus: $("modelStatus"), cameraStatus: $("cameraStatus"), faceStatus: $("faceStatus")
     };
@@ -684,9 +732,11 @@
       recognition: null,
       listening: false,
       recognitionTranscript: "",
-      recognitionCommitted: "",
       recognitionSilenceTimer: null,
       recognitionMaxTimer: null,
+      recognitionAlternatives: [],
+      pendingScene: null,
+      pendingLanguage: "en",
       matchThreshold: 0.48
     };
 
@@ -1166,23 +1216,8 @@
         ctx.shadowBlur = 12;
         ctx.strokeRect(boxX, box.y, box.width, box.height);
         ctx.shadowBlur = 0;
-
-        // Unknown faces keep only the red outline. A label is shown only for a match.
-        if (matched) {
-          const targetName = getTargetName();
-          const label = containsPersian(targetName) ? `این ${targetName} است` : `This is ${targetName}`;
-          const textWidth = Math.min(displaySize.width, ctx.measureText(label).width + 16);
-          const labelX = Math.max(0, Math.min(boxX, displaySize.width - textWidth));
-          const labelY = Math.max(0, box.y - 28);
-          ctx.fillStyle = color;
-          ctx.fillRect(labelX, labelY, textWidth, 24);
-          ctx.fillStyle = "#100516";
-          ctx.direction = containsPersian(label) ? "rtl" : "ltr";
-          ctx.textAlign = containsPersian(label) ? "right" : "left";
-          ctx.fillText(label, containsPersian(label) ? labelX + textWidth - 8 : labelX + 8, labelY + 3);
-          ctx.direction = "ltr";
-          ctx.textAlign = "left";
-        }
+        // Keep face recognition visually quiet: red for unknown, green for a match,
+        // with no name or text drawn above either face.
       });
       ctx.restore();
     }
@@ -1207,9 +1242,83 @@
       loop();
     }
 
-    function findScene(question) {
+    function tokenize(text) {
+      return normalize(text)
+        .replace(/\b(the|a|an|is|are|who|what|show|me|please|person|one|of|all|را|رو|به|من|نشون|نشان|بده|کی|چه|کسی|فرد)\b/g, " ")
+        .split(/\s+/).filter(token => token.length > 1);
+    }
+    function bigrams(text) {
+      const value = normalize(text).replace(/\s+/g, " ");
+      const result = [];
+      for (let i = 0; i < value.length - 1; i += 1) result.push(value.slice(i, i + 2));
+      return result;
+    }
+    function diceSimilarity(a, b) {
+      const left = bigrams(a);
+      const right = bigrams(b);
+      if (!left.length || !right.length) return normalize(a) === normalize(b) ? 1 : 0;
+      const counts = new Map();
+      right.forEach(item => counts.set(item, (counts.get(item) || 0) + 1));
+      let matches = 0;
+      left.forEach(item => {
+        const count = counts.get(item) || 0;
+        if (count > 0) { matches += 1; counts.set(item, count - 1); }
+      });
+      return (2 * matches) / (left.length + right.length);
+    }
+    function keywordScore(question, keyword) {
       const q = normalize(question);
-      return SCENES.find(scene => scene.keywords.some(keyword => q.includes(normalize(keyword)))) || null;
+      const k = normalize(keyword);
+      if (!q || !k) return 0;
+      if (q === k) return 1;
+      if (q.includes(k) || k.includes(q)) return Math.min(.98, .72 + Math.min(q.length, k.length) / Math.max(q.length, k.length) * .22);
+      const qTokens = new Set(tokenize(q));
+      const kTokens = new Set(tokenize(k));
+      let common = 0;
+      qTokens.forEach(token => { if (kTokens.has(token)) common += 1; });
+      const tokenScore = common / Math.max(1, Math.min(qTokens.size || 1, kTokens.size || 1));
+      return Math.max(diceSimilarity(q, k), tokenScore * .88);
+    }
+    function rankScenes(question) {
+      return SCENES.map(scene => ({
+        scene,
+        score: Math.max(...scene.keywords.map(keyword => keywordScore(question, keyword)))
+      })).sort((a, b) => b.score - a.score);
+    }
+    function findScene(question) {
+      const best = rankScenes(question)[0];
+      return best && best.score >= .48 ? best : null;
+    }
+    function hideSuggestion() {
+      state.pendingScene = null;
+      el.suggestionPanel.hidden = true;
+    }
+    function showSceneSuggestion(scene, lang) {
+      state.pendingScene = scene;
+      state.pendingLanguage = lang;
+      const labels = {
+        fairest: { en: "the most beautiful person", fa: "زیباترین فرد" },
+        royal: { en: "the true royal", fa: "فرمانروای واقعی" },
+        smartest: { en: "the smartest person", fa: "باهوش‌ترین فرد" }
+      };
+      const label = labels[scene.id]?.[lang] || (lang === "fa" ? "این گزینه" : "this option");
+      const message = lang === "fa"
+        ? `دقیق متوجه نشدم. می‌خواهی ${label} را نشان بدهم؟`
+        : `I am not completely sure. Would you like me to show ${label}?`;
+      el.suggestionText.textContent = message;
+      el.suggestionText.dir = textDirection(lang);
+      el.suggestYesBtn.textContent = lang === "fa" ? "بله" : "Yes";
+      el.suggestNoBtn.textContent = lang === "fa" ? "نه" : "No";
+      el.suggestionPanel.hidden = false;
+      setMagicMessage(message, lang, true);
+    }
+    function isYes(text) {
+      const q = normalize(text);
+      return ["yes", "yeah", "yep", "sure", "ok", "okay", "بله", "آره", "اره", "حتما", "باشه"].some(word => q === word || q.includes(word));
+    }
+    function isNo(text) {
+      const q = normalize(text);
+      return ["no", "nope", "cancel", "نه", "خیر", "لغو"].some(word => q === word || q.includes(word));
     }
     function setSceneCard(image, name, result, lang, stateClass = "") {
       el.sceneCard.className = `scene-card ${stateClass}`.trim();
@@ -1225,6 +1334,7 @@
     }
     async function runScene(scene, lang) {
       if (state.sceneRunning) return;
+      hideSuggestion();
       state.sceneRunning = true;
       el.askBtn.disabled = true;
       el.micBtn.disabled = true;
@@ -1262,30 +1372,54 @@
         return;
       }
       if (!question) {
-        showToast("Type a question or ask by voice. / سؤال را بنویسید یا با صدا بپرسید.");
+        showToast("Type a question or tap the microphone. / سؤال را بنویسید یا روی میکروفون بزنید.");
         return;
       }
-      const scene = findScene(question);
-      if (!scene) {
-        const message = lang === "fa" ? "این سؤال هنوز در کتاب جادویی من ثبت نشده است." : "That question is not in my magic book yet.";
-        setMagicMessage(message, lang, true);
-        showToast(lang === "fa" ? "می‌توانید بعداً سناریوی جدیدی به کد اضافه کنید." : "A new scene can be added to the code later.");
+
+      if (state.pendingScene) {
+        if (isYes(question)) {
+          const selected = state.pendingScene;
+          const selectedLang = state.pendingLanguage;
+          hideSuggestion();
+          await runScene(selected, selectedLang);
+          return;
+        }
+        if (isNo(question)) {
+          hideSuggestion();
+          const message = lang === "fa" ? "باشه؛ سؤال دیگری بپرس." : "All right. Ask me another question.";
+          await setMagicMessage(message, lang, true);
+          return;
+        }
+        hideSuggestion();
+      }
+
+      const ranked = rankScenes(question);
+      const best = ranked[0];
+      if (best && best.score >= .48) {
+        await runScene(best.scene, lang);
         return;
       }
-      await runScene(scene, lang);
+
+      // A weak but meaningful similarity suggests the closest scene. Completely
+      // unfamiliar questions fall back to the mirror's main beauty scene.
+      const suggestion = best && best.score >= .18
+        ? best.scene
+        : SCENES.find(scene => scene.id === "fairest");
+      showSceneSuggestion(suggestion, lang);
     }
 
     function setupSpeechRecognition() {
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognition) {
-        el.micBtn.disabled = true;
-        el.micBtn.title = "Voice recognition is not supported in this browser";
+        el.micBtn.classList.add("unsupported");
+        el.micBtn.title = "This browser does not provide speech recognition. Use Chrome on Android/desktop or type the question.";
+        el.micBtn.addEventListener("click", () => showToast("Voice recognition is unavailable in this browser. Try Chrome, or type the question. / تشخیص صدا در این مرورگر در دسترس نیست."));
         return;
       }
       const recognition = new SpeechRecognition();
       recognition.continuous = true;
       recognition.interimResults = true;
-      recognition.maxAlternatives = 1;
+      recognition.maxAlternatives = 5;
       state.recognition = recognition;
 
       const clearVoiceTimers = () => {
@@ -1303,8 +1437,15 @@
         el.micBtn.classList.remove("listening");
         const transcript = state.recognitionTranscript.trim();
         if (transcript) {
-          el.questionInput.value = transcript;
-          setTimeout(askMirror, 350);
+          const candidates = [{ text: transcript, confidence: .55 }, ...state.recognitionAlternatives]
+            .filter((item, index, array) => item.text && array.findIndex(other => normalize(other.text) === normalize(item.text)) === index);
+          const rankedTranscripts = candidates.map(item => {
+            const sceneScore = rankScenes(item.text)[0]?.score || 0;
+            return { ...item, total: sceneScore * .78 + item.confidence * .22 };
+          }).sort((a, b) => b.total - a.total);
+          const selectedTranscript = rankedTranscripts[0]?.text || transcript;
+          el.questionInput.value = selectedTranscript;
+          setTimeout(askMirror, 420);
         }
       };
 
@@ -1317,7 +1458,7 @@
         if (state.sceneRunning) return;
         if (state.listening) { finishListening(); return; }
         state.recognitionTranscript = "";
-        state.recognitionCommitted = "";
+        state.recognitionAlternatives = [];
         state.listening = true;
         recognition.lang = el.speechLanguage.value;
         clearVoiceTimers();
@@ -1336,12 +1477,20 @@
       });
 
       recognition.addEventListener("result", event => {
-        let transcript = "";
+        const assembled = [];
+        const alternativeCandidates = [];
         for (let i = 0; i < event.results.length; i += 1) {
-          transcript += `${event.results[i][0].transcript} `;
+          const result = event.results[i];
+          assembled.push(result[0].transcript);
+          for (let j = 0; j < Math.min(result.length, 5); j += 1) {
+            alternativeCandidates.push({
+              text: result[j].transcript.trim(),
+              confidence: Number.isFinite(result[j].confidence) ? result[j].confidence : 0
+            });
+          }
         }
-        const currentSession = transcript.trim();
-        state.recognitionTranscript = `${state.recognitionCommitted} ${currentSession}`.trim();
+        state.recognitionTranscript = assembled.join(" ").trim();
+        state.recognitionAlternatives = alternativeCandidates;
         el.questionInput.value = state.recognitionTranscript;
         resetSilenceTimer();
       });
@@ -1351,7 +1500,6 @@
         // Some browsers end a recognition session early. Restart while the longer
         // listening window is still active, unless we deliberately finished it.
         if (state.listening) {
-          state.recognitionCommitted = state.recognitionTranscript;
           setTimeout(() => {
             if (!state.listening) return;
             try { recognition.start(); } catch (error) { console.warn(error); finishListening(); }
@@ -1389,6 +1537,18 @@
       el.startCameraMainBtn.addEventListener("click", startCamera);
       el.switchCameraBtn.addEventListener("click", switchCamera);
       el.askBtn.addEventListener("click", askMirror);
+      el.suggestYesBtn.addEventListener("click", async () => {
+        if (!state.pendingScene) return;
+        const selected = state.pendingScene;
+        const lang = state.pendingLanguage;
+        hideSuggestion();
+        await runScene(selected, lang);
+      });
+      el.suggestNoBtn.addEventListener("click", async () => {
+        const lang = state.pendingLanguage;
+        hideSuggestion();
+        await setMagicMessage(lang === "fa" ? "باشه؛ سؤال دیگری بپرس." : "All right. Ask me another question.", lang, true);
+      });
       el.questionInput.addEventListener("keydown", event => { if (event.key === "Enter") askMirror(); });
       el.speechLanguage.addEventListener("change", () => localStorage.setItem(STORAGE.speechLanguage, el.speechLanguage.value));
       el.matchThreshold.addEventListener("input", () => {
