@@ -1,0 +1,1416 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0312" />
+  <title>Magic Mirror</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #08010e;
+      --gold: #efc45d;
+      --gold-soft: #fff0ad;
+      --purple: #7b3ff2;
+      --green: #3dde86;
+      --red: #ff5268;
+      --text: #fff9eb;
+      --muted: #cbbdd7;
+      --glass: rgba(16, 5, 25, .80);
+      --line: rgba(255, 255, 255, .15);
+      --shadow: 0 22px 70px rgba(0, 0, 0, .52);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      min-height: 100vh;
+      min-height: 100dvh;
+      overflow-x: hidden;
+      font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 12% 8%, rgba(123, 63, 242, .25), transparent 32%),
+        radial-gradient(circle at 88% 14%, rgba(239, 196, 93, .14), transparent 26%),
+        linear-gradient(155deg, #06010b, #180522 52%, #08010e);
+    }
+
+    body::before, body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        radial-gradient(circle, rgba(255,255,255,.86) 0 1px, transparent 1.6px),
+        radial-gradient(circle, rgba(239,196,93,.74) 0 1px, transparent 1.7px);
+      background-size: 94px 94px, 139px 139px;
+      opacity: .20;
+    }
+    body::after { transform: translate(39px, 21px); opacity: .12; }
+    button, input, select { font: inherit; }
+    button { -webkit-tap-highlight-color: transparent; }
+    [hidden] { display: none !important; }
+
+    .topbar {
+      position: fixed;
+      z-index: 30;
+      top: max(10px, env(safe-area-inset-top));
+      right: max(12px, env(safe-area-inset-right));
+      left: max(12px, env(safe-area-inset-left));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+    .brand {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 13px;
+      border: 1px solid rgba(239,196,93,.22);
+      border-radius: 999px;
+      background: rgba(11,3,18,.58);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 8px 24px rgba(0,0,0,.25);
+      color: var(--gold-soft);
+      font-weight: 700;
+      letter-spacing: .02em;
+    }
+    .menu-button {
+      pointer-events: auto;
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      border: 1px solid rgba(239,196,93,.30);
+      background: rgba(11,3,18,.76);
+      color: var(--gold-soft);
+      font-size: 28px;
+      line-height: 1;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 8px 24px rgba(0,0,0,.28);
+    }
+
+    .app {
+      position: relative;
+      z-index: 1;
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      padding: 72px 14px 18px;
+    }
+
+    .mirror-frame {
+      position: relative;
+      width: min(920px, 100%);
+      padding: clamp(12px, 2.4vw, 25px);
+      border-radius: 48% 48% 43% 43% / 18% 18% 15% 15%;
+      background:
+        linear-gradient(135deg, #6e4512, #ffe797 21%, #8a5a17 42%, #fff2ad 64%, #68400f);
+      box-shadow:
+        0 0 44px rgba(239,196,93,.25),
+        0 28px 75px rgba(0,0,0,.55),
+        inset 0 0 0 5px rgba(55,24,4,.72);
+    }
+    .mirror-frame::before, .mirror-frame::after {
+      content: "✦";
+      position: absolute;
+      top: -20px;
+      color: var(--gold-soft);
+      font-size: clamp(28px, 4vw, 42px);
+      text-shadow: 0 0 16px var(--gold);
+    }
+    .mirror-frame::before { left: 14%; }
+    .mirror-frame::after { right: 14%; }
+
+    .mirror-surface {
+      position: relative;
+      aspect-ratio: 16 / 10;
+      min-height: 390px;
+      overflow: hidden;
+      border-radius: 44% 44% 39% 39% / 17% 17% 15% 15%;
+      background: radial-gradient(circle at 50% 35%, #2b1239, #07020b 76%);
+      box-shadow: inset 0 0 55px rgba(139,83,214,.34);
+      isolation: isolate;
+    }
+
+    video, #overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    video { transform: scaleX(-1); }
+    #overlay { z-index: 2; pointer-events: none; transform: none; }
+    .back-camera video { transform: none; }
+
+    .camera-placeholder {
+      position: absolute;
+      z-index: 3;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      gap: 12px;
+      padding: 25px;
+      text-align: center;
+      color: var(--muted);
+      background: radial-gradient(circle at 50% 40%, rgba(78,38,105,.45), transparent 55%);
+    }
+    .orb { font-size: clamp(66px, 11vw, 105px); animation: float 2.5s ease-in-out infinite; }
+
+    .primary-button, .secondary-button, .icon-button {
+      border: 0;
+      border-radius: 13px;
+      min-height: 44px;
+      padding: 10px 15px;
+      font-weight: 750;
+      cursor: pointer;
+      transition: transform .16s ease, filter .16s ease, opacity .16s ease;
+    }
+    .primary-button { color: #2b1705; background: linear-gradient(135deg, var(--gold-soft), var(--gold)); }
+    .secondary-button { color: white; background: linear-gradient(135deg, var(--purple), #4922aa); }
+    .icon-button { color: white; background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.12); }
+    button:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+
+    .magic-message {
+      position: absolute;
+      z-index: 6;
+      left: 7%;
+      right: 7%;
+      bottom: 94px;
+      min-height: 44px;
+      display: grid;
+      place-items: center;
+      padding: 10px 14px;
+      border: 1px solid rgba(239,196,93,.25);
+      border-radius: 15px;
+      background: rgba(9,3,15,.76);
+      backdrop-filter: blur(9px);
+      text-align: center;
+      font-weight: 700;
+      text-shadow: 0 2px 8px #000;
+    }
+    .magic-message[dir="rtl"] { font-family: Tahoma, "Segoe UI", sans-serif; }
+
+    .question-dock {
+      position: absolute;
+      z-index: 8;
+      left: 4%;
+      right: 4%;
+      bottom: 4%;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto auto;
+      gap: 8px;
+      padding: 9px;
+      border: 1px solid rgba(255,255,255,.16);
+      border-radius: 17px;
+      background: rgba(10,3,17,.80);
+      backdrop-filter: blur(13px);
+      box-shadow: 0 12px 30px rgba(0,0,0,.30);
+    }
+    .question-dock input {
+      min-width: 0;
+      height: 46px;
+      padding: 0 13px;
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 12px;
+      outline: none;
+      color: var(--text);
+      background: rgba(255,255,255,.06);
+    }
+    .question-dock input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(239,196,93,.10); }
+    .language-select {
+      height: 46px;
+      border-radius: 12px;
+      border: 1px solid rgba(255,255,255,.12);
+      color: white;
+      background: rgba(255,255,255,.08);
+      padding: 0 8px;
+      cursor: pointer;
+    }
+    .dock-button {
+      width: 46px;
+      height: 46px;
+      padding: 0;
+      border-radius: 12px;
+      border: 1px solid rgba(255,255,255,.12);
+      color: white;
+      background: rgba(255,255,255,.09);
+      cursor: pointer;
+      font-size: 20px;
+    }
+    .dock-button.ask { color: #2a1605; background: linear-gradient(135deg, var(--gold-soft), var(--gold)); }
+    .dock-button.listening { background: var(--red); animation: pulse 1s infinite; }
+
+    .scene-overlay {
+      position: absolute;
+      z-index: 5;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 26px 26px 152px;
+      background: radial-gradient(circle, rgba(60,25,79,.80), rgba(5,1,8,.89));
+      backdrop-filter: blur(5px);
+      cursor: pointer;
+    }
+    .scene-card {
+      width: min(360px, 80%);
+      text-align: center;
+      animation: appear .38s ease both;
+    }
+    .scene-card img {
+      display: block;
+      width: min(285px, 80vw);
+      aspect-ratio: 1 / 1;
+      margin: 0 auto 13px;
+      border-radius: 28px;
+      object-fit: cover;
+      background: #25102e;
+      border: 3px solid var(--gold);
+      box-shadow: 0 0 35px rgba(239,196,93,.25);
+    }
+    .scene-card.winner img { border-color: var(--green); box-shadow: 0 0 42px rgba(61,222,134,.34); }
+    .scene-card.rejected img { filter: grayscale(.78); border-color: var(--red); }
+    .scene-card h2 { margin: 0 0 6px; color: var(--gold-soft); }
+    .scene-card p { margin: 0; color: var(--muted); line-height: 1.55; }
+    .scene-card[dir="rtl"] { font-family: Tahoma, "Segoe UI", sans-serif; }
+    .scene-close {
+      position: absolute;
+      top: 18px;
+      right: 18px;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,.18);
+      background: rgba(0,0,0,.38);
+      color: white;
+      cursor: pointer;
+      font-size: 20px;
+    }
+
+    .backdrop {
+      position: fixed;
+      z-index: 40;
+      inset: 0;
+      background: rgba(0,0,0,.64);
+      backdrop-filter: blur(5px);
+    }
+    .settings {
+      position: fixed;
+      z-index: 41;
+      top: 0;
+      right: 0;
+      width: min(430px, 94vw);
+      height: 100vh;
+      height: 100dvh;
+      overflow: auto;
+      padding: max(20px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom));
+      border-left: 1px solid rgba(239,196,93,.24);
+      background: linear-gradient(180deg, rgba(28,10,42,.98), rgba(10,3,16,.99));
+      box-shadow: -25px 0 70px rgba(0,0,0,.48);
+      transform: translateX(104%);
+      transition: transform .25s ease;
+    }
+    .settings.open { transform: translateX(0); }
+    .settings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+    .settings h2 { margin: 0; color: var(--gold-soft); }
+    .close-settings {
+      width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line);
+      color: white; background: rgba(255,255,255,.08); cursor: pointer; font-size: 22px;
+    }
+    .settings-section {
+      margin: 15px 0;
+      padding: 15px;
+      border: 1px solid rgba(255,255,255,.11);
+      border-radius: 17px;
+      background: rgba(255,255,255,.045);
+    }
+    .settings-section h3 { margin: 0 0 13px; font-size: 16px; color: var(--gold-soft); }
+    .field { display: grid; gap: 7px; margin: 12px 0; }
+    .field label { font-weight: 650; }
+    .field small { color: var(--muted); line-height: 1.5; }
+    .field input[type="text"], .field input[type="file"], .field select {
+      width: 100%; min-height: 46px; border-radius: 12px; border: 1px solid var(--line);
+      color: var(--text); background: rgba(5,1,9,.58); padding: 9px 11px; outline: none;
+    }
+    .field input[type="range"] { width: 100%; accent-color: var(--gold); }
+    .preview {
+      position: relative;
+      min-height: 190px;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      margin: 12px 0;
+      padding: 12px 12px 48px;
+      border-radius: 16px;
+      border: 1px dashed rgba(239,196,93,.38);
+      background: rgba(4,1,8,.46);
+      color: var(--muted);
+    }
+    .reference-gallery {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .reference-thumb {
+      position: relative;
+      overflow: hidden;
+      aspect-ratio: 1 / 1;
+      border-radius: 12px;
+      border: 1px solid rgba(255,255,255,.14);
+      background: #16091d;
+    }
+    .reference-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .reference-thumb button {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      color: white;
+      background: rgba(0,0,0,.72);
+      cursor: pointer;
+      font-size: 17px;
+      line-height: 1;
+    }
+    .preview-badge {
+      position: absolute; left: 9px; right: 9px; bottom: 9px; padding: 7px 9px;
+      border-radius: 999px; text-align: center; background: rgba(0,0,0,.72); font-size: 12px;
+    }
+    .preview-badge.ready { background: rgba(24,118,65,.92); }
+    .settings-actions { display: flex; gap: 9px; flex-wrap: wrap; }
+    .settings-actions button { flex: 1 1 130px; }
+    .status-list { display: grid; gap: 8px; }
+    .status-pill { padding: 9px 11px; border-radius: 12px; background: rgba(255,255,255,.06); color: var(--muted); font-size: 13px; }
+    .status-pill.ok { color: #baffd4; background: rgba(61,222,134,.12); }
+    .status-pill.error { color: #ffd0d5; background: rgba(255,82,104,.14); }
+    .privacy-note { color: var(--muted); font-size: 13px; line-height: 1.65; }
+
+    .toast {
+      position: fixed;
+      z-index: 60;
+      left: 50%;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      width: min(540px, calc(100% - 26px));
+      padding: 12px 15px;
+      border: 1px solid rgba(239,196,93,.30);
+      border-radius: 14px;
+      background: #1c0a29;
+      box-shadow: var(--shadow);
+      text-align: center;
+    }
+
+    @keyframes float { 50% { transform: translateY(-9px) scale(1.04); } }
+    @keyframes pulse { 50% { box-shadow: 0 0 0 10px rgba(255,82,104,.14); } }
+    @keyframes appear { from { opacity: 0; transform: translateY(10px) scale(.95); } }
+
+    @media (max-width: 700px) {
+      .app { padding: 64px 7px 7px; align-items: stretch; }
+      .brand { font-size: 14px; padding: 7px 10px; }
+      .menu-button { width: 43px; height: 43px; }
+      .mirror-frame { width: 100%; height: calc(100dvh - 71px); min-height: 560px; padding: 10px; border-radius: 32px; }
+      .mirror-surface { height: 100%; min-height: 0; aspect-ratio: auto; border-radius: 25px; }
+      .magic-message { left: 5%; right: 5%; bottom: 91px; font-size: 14px; }
+      .question-dock { left: 3%; right: 3%; bottom: 2.5%; grid-template-columns: minmax(0, 1fr) auto auto; }
+      .language-select { grid-row: 1; grid-column: 2; width: 58px; padding: 0 4px; }
+      .dock-button.ask { grid-column: 3; }
+      .dock-button.mic { grid-column: 3; grid-row: 2; display: none; }
+      .question-dock input { grid-column: 1; }
+      .question-dock::after {
+        content: "Tap the mic language, then use the microphone in supported browsers.";
+        grid-column: 1 / -1;
+        color: #9f91aa;
+        font-size: 10px;
+        display: none;
+      }
+      .scene-overlay { padding: 22px 16px 150px; }
+      .scene-card { width: min(340px, 92%); }
+      .scene-card img { width: min(245px, 72vw); }
+    }
+
+    @media (max-width: 460px) {
+      .question-dock { grid-template-columns: minmax(0, 1fr) 52px 46px; gap: 6px; padding: 7px; }
+      .question-dock input { height: 44px; padding: 0 10px; font-size: 14px; }
+      .language-select, .dock-button { height: 44px; }
+      .magic-message { bottom: 86px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span aria-hidden="true">🪞</span><span>Magic Mirror</span></div>
+    <button id="settingsBtn" class="menu-button" type="button" aria-label="Open settings" title="Settings">⋮</button>
+  </header>
+
+  <main class="app">
+    <section class="mirror-frame" aria-label="Magic Mirror camera">
+      <div id="mirrorSurface" class="mirror-surface">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="overlay"></canvas>
+
+        <div id="cameraPlaceholder" class="camera-placeholder">
+          <div class="orb" aria-hidden="true">✨</div>
+          <div>Open the camera to awaken the mirror.</div>
+          <button id="startCameraMainBtn" class="primary-button" type="button">Start Camera</button>
+        </div>
+
+        <div id="sceneOverlay" class="scene-overlay" hidden aria-live="polite">
+          <button id="sceneCloseBtn" class="scene-close" type="button" aria-label="Close result">×</button>
+          <article id="sceneCard" class="scene-card">
+            <img id="sceneImage" alt="Magic Mirror candidate" />
+            <h2 id="sceneName"></h2>
+            <p id="sceneResult"></p>
+          </article>
+        </div>
+
+        <div id="magicMessage" class="magic-message" aria-live="polite">Loading the magic…</div>
+
+        <div class="question-dock">
+          <input id="questionInput" type="text" dir="auto" autocomplete="off"
+                 placeholder="Ask in English or Persian… / فارسی یا انگلیسی بپرسید" />
+          <select id="speechLanguage" class="language-select" aria-label="Voice language" title="Voice language">
+            <option value="en-US">EN</option>
+            <option value="fa-IR">FA</option>
+          </select>
+          <button id="micBtn" class="dock-button mic" type="button" aria-label="Ask by voice" title="Ask by voice">🎙️</button>
+          <button id="askBtn" class="dock-button ask" type="button" aria-label="Ask the mirror" title="Ask">➤</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="settingsBackdrop" class="backdrop" hidden></div>
+  <aside id="settingsPanel" class="settings" aria-label="Settings" aria-hidden="true">
+    <div class="settings-header">
+      <h2>Settings</h2>
+      <button id="closeSettingsBtn" class="close-settings" type="button" aria-label="Close settings">×</button>
+    </div>
+
+    <section class="settings-section">
+      <h3>Reference Person</h3>
+      <div class="field">
+        <label for="targetName">Name</label>
+        <input id="targetName" type="text" value="Mirror's Favorite" maxlength="50" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="referenceInput">Reference photos (1–6)</label>
+        <input id="referenceInput" type="file" accept="image/*" multiple />
+        <small>Add 3–6 clear photos of the same person with slightly different angles and lighting. You can select several photos together or add them in separate steps. Photos and face descriptors stay in this browser.</small>
+      </div>
+      <div id="referencePreview" class="preview">
+        <div id="referenceGallery" class="reference-gallery"></div>
+        <span id="referencePlaceholder">No reference photos</span>
+        <div id="referenceBadge" class="preview-badge">Not registered</div>
+      </div>
+      <div class="settings-actions">
+        <button id="captureReferenceBtn" class="secondary-button" type="button">Capture from Camera</button>
+        <button id="loadReferenceBtn" class="primary-button" type="button">Register Photos</button>
+        <button id="clearReferenceBtn" class="icon-button" type="button">Clear All</button>
+      </div>
+      <small>Start the camera, place only the reference person in view, then press “Capture from Camera”. Repeat with slightly different angles for better recognition.</small>
+    </section>
+
+    <section class="settings-section">
+      <h3>Camera</h3>
+      <div class="settings-actions">
+        <button id="startCameraBtn" class="secondary-button" type="button">Start Camera</button>
+        <button id="switchCameraBtn" class="icon-button" type="button" disabled>Switch Camera</button>
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <h3>Recognition</h3>
+      <div class="field">
+        <label for="matchThreshold">Match sensitivity: <span id="thresholdValue">0.48</span></label>
+        <input id="matchThreshold" type="range" min="0.35" max="0.65" step="0.01" value="0.48" />
+        <small>Lower is stricter. This is for entertainment, not secure identity verification.</small>
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <h3>Status</h3>
+      <div class="status-list">
+        <div id="modelStatus" class="status-pill">Face model: loading</div>
+        <div id="cameraStatus" class="status-pill">Camera: off</div>
+        <div id="faceStatus" class="status-pill">Reference face: not registered</div>
+      </div>
+    </section>
+
+    <p class="privacy-note">
+      Typed questions are detected automatically as English or Persian. For voice questions, choose EN or FA beside the microphone because browser speech recognition uses one language at a time.
+    </p>
+  </aside>
+
+  <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"
+          onerror="this.onerror=null;this.src='https://unpkg.com/face-api.js@0.22.2/dist/face-api.min.js';"></script>
+  <script>
+  (() => {
+    "use strict";
+
+    const IMAGES = {
+      princessSun: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MDAgNDAwIj4KPGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJiIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agc3RvcC1jb2xvcj0iIzUyMjA3MSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2Y0YTM0MyIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPgo8cmVjdCB3aWR0aD0iNDAwIiBoZWlnaHQ9IjQwMCIgcng9IjYwIiBmaWxsPSJ1cmwoI2IpIi8+CjxjaXJjbGUgY3g9IjIwMCIgY3k9IjE0NSIgcj0iNzYiIGZpbGw9IiNmZmQ3YjAiLz4KPHBhdGggZD0iTTExOCAxNTJjLTEtOTIgMTY1LTExNCAxNjggNC0zMC00OC0xMjItNDUtMTY4LTRaIiBmaWxsPSIjNWEyNDE5Ii8+CjxwYXRoIGQ9Ik0xMjYgMTM3YzE1LTcxIDEyNi05OCAxNTgtMTItNTItMzAtMTAyLTI1LTE1OCAxMloiIGZpbGw9IiM3YTM1MWYiLz4KPGNpcmNsZSBjeD0iMTcxIiBjeT0iMTUyIiByPSI3Ii8+PGNpcmNsZSBjeD0iMjI5IiBjeT0iMTUyIiByPSI3Ii8+CjxwYXRoIGQ9Ik0xNzQgMTkwcTI2IDIwIDUyIDAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2I3M2M1NCIgc3Ryb2tlLXdpZHRoPSI3IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPHBhdGggZD0iTTg1IDM1NXEyMy0xMjggMTE1LTEyOHQxMTUgMTI4IiBmaWxsPSIjZjNjNjRkIi8+CjxwYXRoIGQ9Ik0xNDUgNjJsMjUtMzUgMzAgMzUgMzAtMzUgMjUgMzUiIGZpbGw9IiNmZmU2N2UiIHN0cm9rZT0iIzhmNWQxNCIgc3Ryb2tlLXdpZHRoPSI1Ii8+CjxjaXJjbGUgY3g9IjE3MCIgY3k9IjMzIiByPSI4IiBmaWxsPSIjZWU0YzZjIi8+PGNpcmNsZSBjeD0iMjMwIiBjeT0iMzMiIHI9IjgiIGZpbGw9IiM4Y2U3ZmYiLz4KPGcgZmlsbD0iI2ZmZjFhZCI+PGNpcmNsZSBjeD0iNjIiIGN5PSI3OCIgcj0iOCIvPjxjaXJjbGUgY3g9IjMzMyIgY3k9Ijk4IiByPSI2Ii8+PGNpcmNsZSBjeD0iMzE4IiBjeT0iMjY1IiByPSI5Ii8+PC9nPgo8L3N2Zz4K",
+      princessSea: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MDAgNDAwIj4KPGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJiIiB5Mj0iMSI+PHN0b3Agc3RvcC1jb2xvcj0iIzA2M2Y2NyIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzE1YWViMCIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPgo8cmVjdCB3aWR0aD0iNDAwIiBoZWlnaHQ9IjQwMCIgcng9IjYwIiBmaWxsPSJ1cmwoI2IpIi8+CjxwYXRoIGQ9Ik0wIDMxMHE4MC01MCAxNjAgMHQxNjAgMCA4MCAwdjkwSDBaIiBmaWxsPSIjMGI2MzdiIi8+CjxjaXJjbGUgY3g9IjIwMCIgY3k9IjE0NSIgcj0iNzYiIGZpbGw9IiNmNWM3YTMiLz4KPHBhdGggZD0iTTExOCAxNzJRMTAwIDU1IDIwNSA1OHExMDUgNSA4MCAxMzhjLTI0LTYzLTUwLTExMC0xNjctMjRaIiBmaWxsPSIjOGEyMTNmIi8+CjxjaXJjbGUgY3g9IjE3MCIgY3k9IjE1MCIgcj0iNyIvPjxjaXJjbGUgY3g9IjIyOSIgY3k9IjE1MCIgcj0iNyIvPgo8cGF0aCBkPSJNMTc0IDE5MHEyNiAxOCA1MiAwIiBmaWxsPSJub25lIiBzdHJva2U9IiNhZDM0NWIiIHN0cm9rZS13aWR0aD0iNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CjxwYXRoIGQ9Ik04OCAzNTVxMjItMTI2IDExMi0xMjZ0MTEyIDEyNiIgZmlsbD0iIzQxZDljYyIvPgo8cGF0aCBkPSJNMTQ1IDY0bDE4LTMwIDM3IDMwIDM3LTMwIDE4IDMwLTU1IDE5WiIgZmlsbD0iI2M3ZjdmZiIgc3Ryb2tlPSIjMmU3ODkyIiBzdHJva2Utd2lkdGg9IjUiLz4KPGcgZmlsbD0iI2M3ZjdmZiI+PGNpcmNsZSBjeD0iNzAiIGN5PSI4NiIgcj0iOCIvPjxjaXJjbGUgY3g9IjMzNSIgY3k9IjEzMCIgcj0iMTIiLz48Y2lyY2xlIGN4PSIzMjIiIGN5PSI3NSIgcj0iNSIvPjxjaXJjbGUgY3g9IjU4IiBjeT0iMjQwIiByPSI2Ii8+PC9nPgo8L3N2Zz4K",
+      singerPop: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MDAgNDAwIj4KPGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJiIiB4Mj0iMSIgeTI9IjEiPjxzdG9wIHN0b3AtY29sb3I9IiMyYTBkNGMiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNlOTNmODMiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz4KPHJlY3Qgd2lkdGg9IjQwMCIgaGVpZ2h0PSI0MDAiIHJ4PSI2MCIgZmlsbD0idXJsKCNiKSIvPgo8Y2lyY2xlIGN4PSIyMDAiIGN5PSIxNDUiIHI9Ijc0IiBmaWxsPSIjZWViYzk3Ii8+CjxwYXRoIGQ9Ik0xMjMgMTU1UTEwNCA2NyAxOTcgNjNxOTUtNiA4MyAxMDJjLTM0LTQyLTk2LTY2LTE1Ny0xMFoiIGZpbGw9IiMxNzEwMWYiLz4KPGNpcmNsZSBjeD0iMTcxIiBjeT0iMTUxIiByPSI3Ii8+PGNpcmNsZSBjeD0iMjMwIiBjeT0iMTUxIiByPSI3Ii8+CjxwYXRoIGQ9Ik0xNzYgMTkxcTI0IDE0IDQ4IDAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2E3MmY1NyIgc3Ryb2tlLXdpZHRoPSI3IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPHBhdGggZD0iTTg0IDM1NXEyNS0xMjUgMTE2LTEyNXQxMTYgMTI1IiBmaWxsPSIjNmYzN2Q5Ii8+CjxwYXRoIGQ9Ik0zMDAgOTBsMTgtMjQgMjAgMjQgMjggNC0yMCAyMCA1IDI4LTMzLTEyLTI1IDE1IDMtMzEtMjEtMjBaIiBmaWxsPSIjZmZlMDZmIi8+CjxyZWN0IHg9IjI5MCIgeT0iMjA2IiB3aWR0aD0iMjgiIGhlaWdodD0iMTEwIiByeD0iMTQiIGZpbGw9IiMxNzEwMWYiIHRyYW5zZm9ybT0icm90YXRlKC0xOCAzMDQgMjYxKSIvPgo8Y2lyY2xlIGN4PSIyODUiIGN5PSIyMDQiIHI9IjM1IiBmaWxsPSIjZDhkNWUyIiBzdHJva2U9IiMxNzEwMWYiIHN0cm9rZS13aWR0aD0iMTAiLz4KPC9zdmc+Cg==",
+      singerMoon: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MDAgNDAwIj4KPGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJiIiB5Mj0iMSI+PHN0b3Agc3RvcC1jb2xvcj0iIzExMTgzOCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzUxNDQ5MyIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPgo8cmVjdCB3aWR0aD0iNDAwIiBoZWlnaHQ9IjQwMCIgcng9IjYwIiBmaWxsPSJ1cmwoI2IpIi8+CjxwYXRoIGQ9Ik0zMjYgNDBhNTQgNTQgMCAxIDAgMzEgOTMgNjYgNjYgMCAxIDEtMzEtOTNaIiBmaWxsPSIjZmZmMWE3Ii8+CjxjaXJjbGUgY3g9IjE5NCIgY3k9IjE0OCIgcj0iNzUiIGZpbGw9IiNjODhlNjgiLz4KPHBhdGggZD0iTTExNCAxNjBRMTEyIDUzIDIwMiA2MXExMDMgMSA3MSAxMjBjLTI5LTUyLTg5LTY3LTE1OS0yMVoiIGZpbGw9IiMyNTIwMmMiLz4KPGNpcmNsZSBjeD0iMTY4IiBjeT0iMTUxIiByPSI3Ii8+PGNpcmNsZSBjeD0iMjI0IiBjeT0iMTUxIiByPSI3Ii8+CjxwYXRoIGQ9Ik0xNzAgMTkzcTI1IDE2IDUxLTEiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzdmMWY0NSIgc3Ryb2tlLXdpZHRoPSI3IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPHBhdGggZD0iTTgyIDM1NXEyNC0xMjYgMTEyLTEyNnQxMTYgMTI2IiBmaWxsPSIjMjQyYTY1Ii8+CjxwYXRoIGQ9Ik0xMjQgMjYwbDcwIDM1IDcyLTM1LTEwIDk1SDEzNloiIGZpbGw9IiNjN2I2ZmYiIG9wYWNpdHk9Ii44NSIvPgo8ZyBmaWxsPSIjZmZmIj48Y2lyY2xlIGN4PSI1NCIgY3k9Ijc1IiByPSI1Ii8+PGNpcmNsZSBjeD0iODciIGN5PSIxMTIiIHI9IjciLz48Y2lyY2xlIGN4PSIzNDAiIGN5PSIxOTMiIHI9IjYiLz48Y2lyY2xlIGN4PSIzMTIiIGN5PSIyODUiIHI9IjUiLz48L2c+Cjwvc3ZnPgo=",
+      winner: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MDAgNDAwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJiIj48c3RvcCBzdG9wLWNvbG9yPSIjZmZmMGFkIi8+PHN0b3Agb2Zmc2V0PSIuNDUiIHN0b3AtY29sb3I9IiM3YjNmZjIiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxNDA2MjEiLz48L3JhZGlhbEdyYWRpZW50PjwvZGVmcz4KPHJlY3Qgd2lkdGg9IjQwMCIgaGVpZ2h0PSI0MDAiIHJ4PSI2MCIgZmlsbD0idXJsKCNiKSIvPgo8Y2lyY2xlIGN4PSIyMDAiIGN5PSIxODAiIHI9IjEwMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmMGFkIiBzdHJva2Utd2lkdGg9IjEyIi8+CjxwYXRoIGQ9Ik0xMjUgMzI1cTI1LTkwIDc1LTkwdDc1IDkwIiBmaWxsPSIjZmZmMGFkIiBvcGFjaXR5PSIuOCIvPgo8Y2lyY2xlIGN4PSIyMDAiIGN5PSIxNjAiIHI9IjU4IiBmaWxsPSIjZmZmMGFkIiBvcGFjaXR5PSIuOCIvPgo8cGF0aCBkPSJNMTM1IDc5bDIyLTM4IDQzIDM4IDQzLTM4IDIyIDM4LTY1IDI2WiIgZmlsbD0iI2ZmZDY1YSIgc3Ryb2tlPSIjN2U1NTEwIiBzdHJva2Utd2lkdGg9IjYiLz4KPHRleHQgeD0iMjAwIiB5PSIzNzUiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZvbnQtZmFtaWx5PSJUYWhvbWEiIGZvbnQtc2l6ZT0iMjgiIGZpbGw9IiNmZmYiPtm+2KfYs9iuINmG2YfYp9uM24w8L3RleHQ+Cjwvc3ZnPgo="
+    };
+
+    const SCENES = [
+      {
+        id: "fairest",
+        keywords: ["fairest", "most beautiful", "prettiest", "beautiful person", "who is the most beautiful", "زیباترین", "خوشگل ترین", "خوشگل‌ترین", "قشنگ ترین", "قشنگ‌ترین", "زیبا ترین", "زیباترینه"],
+        en: {
+          intro: "Let me search every kingdom…",
+          winner: "I found the answer! The fairest of them all is {name}!",
+          winnerSubtitle: "The Magic Mirror has chosen.",
+          candidates: [
+            ["Princess of the Sun", "No… she is not the one."],
+            ["Princess of the Sea", "Beautiful, but no!"],
+            ["The Pop Star", "Famous, but not my answer."],
+            ["The Moon Singer", "No… I must keep searching."]
+          ]
+        },
+        fa: {
+          intro: "بگذار در تمام سرزمین‌ها جست‌وجو کنم…",
+          winner: "پیدایش کردم! زیباترین فرد، {name} است!",
+          winnerSubtitle: "انتخاب نهایی آینه جادویی",
+          candidates: [
+            ["پرنسس آفتاب", "نه… او نیست."],
+            ["پرنسس دریا", "زیباست، اما نه!"],
+            ["ستاره پاپ", "مشهور است، ولی پاسخ من نیست."],
+            ["خواننده ماه", "نه… باید بیشتر جست‌وجو کنم."]
+          ]
+        },
+        images: [IMAGES.princessSun, IMAGES.princessSea, IMAGES.singerPop, IMAGES.singerMoon]
+      },
+      {
+        id: "royal",
+        keywords: ["queen", "king", "royal", "princess", "prince", "ملکه", "پادشاه", "شاهزاده", "فرمانروا"],
+        en: {
+          intro: "The enchanted crown is looking for its true owner…",
+          winner: "The crown belongs to {name}!",
+          winnerSubtitle: "The true royal has been found.",
+          candidates: [
+            ["Forest Princess", "The crown does not choose her."],
+            ["Star of the Stage", "No, the ruler is someone else."]
+          ]
+        },
+        fa: {
+          intro: "تاج جادویی در جست‌وجوی صاحب واقعی خود است…",
+          winner: "این تاج فقط برازنده {name} است!",
+          winnerSubtitle: "صاحب واقعی تاج پیدا شد.",
+          candidates: [
+            ["پرنسس جنگل", "تاج او را انتخاب نمی‌کند."],
+            ["ستاره صحنه", "نه، فرمانروا شخص دیگری است."]
+          ]
+        },
+        images: [IMAGES.princessSun, IMAGES.singerPop]
+      },
+      {
+        id: "smartest",
+        keywords: ["smartest", "most intelligent", "genius", "cleverest", "باهوش ترین", "باهوش‌ترین", "نابغه", "هوشمندترین"],
+        en: {
+          intro: "I am opening the Book of Secrets…",
+          winner: "The smartest person here is {name}!",
+          winnerSubtitle: "Chosen by the Book of Secrets.",
+          candidates: [
+            ["Palace Scientist", "Very smart, but not the final answer."],
+            ["The Musical Genius", "So close… but no!"]
+          ]
+        },
+        fa: {
+          intro: "کتاب اسرار را ورق می‌زنم…",
+          winner: "باهوش‌ترین فرد اینجا {name} است!",
+          winnerSubtitle: "انتخاب کتاب اسرار",
+          candidates: [
+            ["دانشمند قصر", "خیلی باهوش است، اما پاسخ نهایی نیست."],
+            ["نوازنده نابغه", "خیلی نزدیک بود… ولی نه!"]
+          ]
+        },
+        images: [IMAGES.princessSea, IMAGES.singerMoon]
+      }
+    ];
+
+    const MODEL_URLS = [
+      "https://raw.githubusercontent.com/justadudewhohacks/face-api.js/master/weights",
+      "https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/weights"
+    ];
+    const DETECTION_INTERVAL_MS = 180;
+    const VOICE_SILENCE_MS = 2800;
+    const VOICE_MAX_LISTEN_MS = 18000;
+    const SPEECH_PAUSE_MS = 650;
+    const STORAGE = {
+      name: "magicMirror.name",
+      images: "magicMirror.referenceImages",
+      descriptors: "magicMirror.referenceDescriptors",
+      legacyImage: "magicMirror.referenceImage",
+      legacyDescriptor: "magicMirror.referenceDescriptor",
+      threshold: "magicMirror.threshold",
+      speechLanguage: "magicMirror.speechLanguage"
+    };
+    const MAX_REFERENCE_PHOTOS = 6;
+
+    const $ = id => document.getElementById(id);
+    const el = {
+      settingsBtn: $("settingsBtn"), settingsBackdrop: $("settingsBackdrop"), settingsPanel: $("settingsPanel"), closeSettingsBtn: $("closeSettingsBtn"),
+      targetName: $("targetName"), referenceInput: $("referenceInput"), referencePreview: $("referencePreview"), referenceGallery: $("referenceGallery"), referencePlaceholder: $("referencePlaceholder"),
+      referenceBadge: $("referenceBadge"), captureReferenceBtn: $("captureReferenceBtn"), loadReferenceBtn: $("loadReferenceBtn"), clearReferenceBtn: $("clearReferenceBtn"),
+      startCameraBtn: $("startCameraBtn"), startCameraMainBtn: $("startCameraMainBtn"), switchCameraBtn: $("switchCameraBtn"),
+      video: $("video"), overlay: $("overlay"), mirrorSurface: $("mirrorSurface"), cameraPlaceholder: $("cameraPlaceholder"), magicMessage: $("magicMessage"),
+      questionInput: $("questionInput"), speechLanguage: $("speechLanguage"), micBtn: $("micBtn"), askBtn: $("askBtn"),
+      sceneOverlay: $("sceneOverlay"), sceneCard: $("sceneCard"), sceneImage: $("sceneImage"), sceneName: $("sceneName"), sceneResult: $("sceneResult"), sceneCloseBtn: $("sceneCloseBtn"),
+      matchThreshold: $("matchThreshold"), thresholdValue: $("thresholdValue"), modelStatus: $("modelStatus"), cameraStatus: $("cameraStatus"), faceStatus: $("faceStatus")
+    };
+
+    const state = {
+      modelsReady: false,
+      referenceDescriptors: [],
+      referenceImages: [],
+      stream: null,
+      facingMode: "user",
+      detecting: false,
+      detectionTimer: null,
+      lastDetections: [],
+      sceneRunning: false,
+      recognition: null,
+      listening: false,
+      recognitionTranscript: "",
+      recognitionCommitted: "",
+      recognitionSilenceTimer: null,
+      recognitionMaxTimer: null,
+      matchThreshold: 0.48
+    };
+
+    function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+    function containsPersian(text) { return /[\u0600-\u06FF]/.test(String(text || "")); }
+    function detectLanguage(text) { return containsPersian(text) ? "fa" : "en"; }
+    function textDirection(lang) { return lang === "fa" ? "rtl" : "ltr"; }
+    function normalize(text) {
+      return String(text || "").toLowerCase()
+        .replace(/[ي]/g, "ی").replace(/[ك]/g, "ک")
+        .replace(/[؟?!،,.;:'\"()\[\]{}]/g, " ")
+        .replace(/\s+/g, " ").trim();
+    }
+    function getTargetName() { return el.targetName.value.trim() || "Mirror's Favorite"; }
+
+    function setStatus(node, text, type = "") {
+      node.textContent = text;
+      node.classList.remove("ok", "error");
+      if (type) node.classList.add(type);
+    }
+    function showToast(message, duration = 4300) {
+      document.querySelector(".toast")?.remove();
+      const toast = document.createElement("div");
+      toast.className = "toast";
+      toast.dir = containsPersian(message) ? "rtl" : "ltr";
+      toast.textContent = message;
+      document.body.appendChild(toast);
+      setTimeout(() => toast.remove(), duration);
+    }
+    function speak(text, lang) {
+      return new Promise(resolve => {
+        if (!("speechSynthesis" in window) || !text) { resolve(); return; }
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = lang === "fa" ? "fa-IR" : "en-US";
+        utterance.rate = lang === "fa" ? .80 : .84;
+        utterance.pitch = .88;
+        let finished = false;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          resolve();
+        };
+        utterance.onend = finish;
+        utterance.onerror = finish;
+        window.speechSynthesis.speak(utterance);
+        // Fallback for browsers that occasionally omit the end event.
+        const estimatedMs = Math.max(2200, String(text).length * (lang === "fa" ? 95 : 78));
+        setTimeout(finish, estimatedMs + 2200);
+      });
+    }
+    function setMagicMessage(text, lang = detectLanguage(text), shouldSpeak = false) {
+      el.magicMessage.textContent = text;
+      el.magicMessage.dir = textDirection(lang);
+      return shouldSpeak ? speak(text, lang) : Promise.resolve();
+    }
+
+    function openSettings() {
+      el.settingsBackdrop.hidden = false;
+      el.settingsPanel.classList.add("open");
+      el.settingsPanel.setAttribute("aria-hidden", "false");
+    }
+    function closeSettings() {
+      el.settingsPanel.classList.remove("open");
+      el.settingsPanel.setAttribute("aria-hidden", "true");
+      setTimeout(() => { el.settingsBackdrop.hidden = true; }, 250);
+    }
+
+    async function waitForFaceApi() {
+      for (let i = 0; i < 120; i += 1) {
+        if (window.faceapi) return true;
+        await sleep(100);
+      }
+      return false;
+    }
+    async function loadModels() {
+      setStatus(el.modelStatus, "Face model: loading");
+      if (!await waitForFaceApi()) {
+        setStatus(el.modelStatus, "Face model: failed to load", "error");
+        setMagicMessage("The face library could not load. Check your internet connection.", "en");
+        return;
+      }
+      let lastError;
+      for (const url of MODEL_URLS) {
+        try {
+          await Promise.all([
+            faceapi.nets.tinyFaceDetector.loadFromUri(url),
+            faceapi.nets.faceLandmark68Net.loadFromUri(url),
+            faceapi.nets.faceRecognitionNet.loadFromUri(url)
+          ]);
+          state.modelsReady = true;
+          setStatus(el.modelStatus, "Face model: ready", "ok");
+          setMagicMessage(state.referenceDescriptors.length ? "The mirror remembers its favorite face." : "Open Settings and register reference photos.", "en");
+          if (state.stream) startDetectionLoop();
+          return;
+        } catch (error) {
+          lastError = error;
+          console.warn("Model source failed:", url, error);
+        }
+      }
+      console.error(lastError);
+      setStatus(el.modelStatus, "Face model: download error", "error");
+      setMagicMessage("Face models could not be downloaded. Check the internet or firewall.", "en");
+    }
+
+    function descriptorArrayIsValid(value) {
+      return Array.isArray(value) && value.length === 128 && value.every(Number.isFinite);
+    }
+
+    function saveReferenceData() {
+      localStorage.setItem(STORAGE.images, JSON.stringify(state.referenceImages));
+      localStorage.setItem(
+        STORAGE.descriptors,
+        JSON.stringify(state.referenceDescriptors.map(item => Array.from(item)))
+      );
+      // Remove old single-photo keys after migration.
+      localStorage.removeItem(STORAGE.legacyImage);
+      localStorage.removeItem(STORAGE.legacyDescriptor);
+    }
+
+    function setReferenceRegistrationState(ready) {
+      const photoCount = state.referenceImages.length;
+      const descriptorCount = state.referenceDescriptors.length;
+      el.referenceBadge.classList.toggle("ready", ready);
+      if (ready) {
+        el.referenceBadge.textContent = `${descriptorCount} face sample${descriptorCount === 1 ? "" : "s"} registered ✓`;
+        setStatus(el.faceStatus, `Reference face: ready (${descriptorCount} samples)`, "ok");
+      } else if (photoCount) {
+        el.referenceBadge.textContent = `${photoCount} photo${photoCount === 1 ? "" : "s"} ready to register`;
+        setStatus(el.faceStatus, "Reference face: not registered");
+      } else {
+        el.referenceBadge.textContent = "Not registered";
+        setStatus(el.faceStatus, "Reference face: not registered");
+      }
+    }
+
+    function renderReferenceGallery() {
+      el.referenceGallery.innerHTML = "";
+      el.referencePlaceholder.hidden = state.referenceImages.length > 0;
+      state.referenceImages.forEach((dataUrl, index) => {
+        const item = document.createElement("div");
+        item.className = "reference-thumb";
+        const image = document.createElement("img");
+        image.src = dataUrl;
+        image.alt = `Reference photo ${index + 1}`;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "×";
+        remove.title = `Remove reference photo ${index + 1}`;
+        remove.setAttribute("aria-label", `Remove reference photo ${index + 1}`);
+        remove.dataset.referenceIndex = String(index);
+        item.append(image, remove);
+        el.referenceGallery.appendChild(item);
+      });
+      setReferenceRegistrationState(state.referenceDescriptors.length > 0);
+    }
+
+    function invalidateReferenceDescriptors() {
+      state.referenceDescriptors = [];
+      localStorage.removeItem(STORAGE.descriptors);
+      localStorage.removeItem(STORAGE.legacyDescriptor);
+      setReferenceRegistrationState(false);
+    }
+
+    function restoreSettings() {
+      const savedName = localStorage.getItem(STORAGE.name);
+      if (savedName) el.targetName.value = savedName;
+
+      const savedThreshold = Number(localStorage.getItem(STORAGE.threshold));
+      if (Number.isFinite(savedThreshold) && savedThreshold >= .35 && savedThreshold <= .65) state.matchThreshold = savedThreshold;
+      el.matchThreshold.value = String(state.matchThreshold);
+      el.thresholdValue.textContent = state.matchThreshold.toFixed(2);
+
+      const savedSpeechLanguage = localStorage.getItem(STORAGE.speechLanguage);
+      if (["en-US", "fa-IR"].includes(savedSpeechLanguage)) el.speechLanguage.value = savedSpeechLanguage;
+
+      try {
+        const imagesRaw = localStorage.getItem(STORAGE.images);
+        const images = imagesRaw ? JSON.parse(imagesRaw) : [];
+        if (Array.isArray(images)) state.referenceImages = images.filter(item => typeof item === "string").slice(0, MAX_REFERENCE_PHOTOS);
+      } catch (error) { console.warn("Stored reference images are invalid", error); }
+
+      try {
+        const descriptorsRaw = localStorage.getItem(STORAGE.descriptors);
+        const descriptors = descriptorsRaw ? JSON.parse(descriptorsRaw) : [];
+        if (Array.isArray(descriptors)) {
+          state.referenceDescriptors = descriptors
+            .filter(descriptorArrayIsValid)
+            .map(numbers => new Float32Array(numbers))
+            .slice(0, MAX_REFERENCE_PHOTOS);
+        }
+      } catch (error) { console.warn("Stored reference descriptors are invalid", error); }
+
+      // Backward compatibility with the previous one-photo version.
+      if (!state.referenceImages.length) {
+        const legacyImage = localStorage.getItem(STORAGE.legacyImage);
+        if (legacyImage) state.referenceImages = [legacyImage];
+      }
+      if (!state.referenceDescriptors.length) {
+        try {
+          const legacyDescriptorRaw = localStorage.getItem(STORAGE.legacyDescriptor);
+          const legacyDescriptor = legacyDescriptorRaw ? JSON.parse(legacyDescriptorRaw) : null;
+          if (descriptorArrayIsValid(legacyDescriptor)) state.referenceDescriptors = [new Float32Array(legacyDescriptor)];
+        } catch (error) { console.warn("Legacy descriptor is invalid", error); }
+      }
+      if (state.referenceImages.length || state.referenceDescriptors.length) saveReferenceData();
+      renderReferenceGallery();
+    }
+
+    function imageFileToDataUrl(file, maxSize = 640, quality = .78) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read the selected image."));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("The selected file is not a valid image."));
+          img.onload = () => {
+            const scale = Math.min(1, maxSize / Math.max(img.naturalWidth, img.naturalHeight));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+            canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL("image/jpeg", quality));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function dataUrlToImage(dataUrl) {
+      const image = new Image();
+      image.src = dataUrl;
+      if (image.decode) await image.decode();
+      else await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; });
+      return image;
+    }
+
+    async function addReferencePhotos(files) {
+      const available = MAX_REFERENCE_PHOTOS - state.referenceImages.length;
+      if (available <= 0) {
+        showToast(`You can register up to ${MAX_REFERENCE_PHOTOS} reference photos.`);
+        return;
+      }
+      const selected = Array.from(files || []).slice(0, available);
+      if (!selected.length) return;
+      try {
+        const added = [];
+        for (const file of selected) added.push(await imageFileToDataUrl(file));
+        state.referenceImages.push(...added);
+        invalidateReferenceDescriptors();
+        localStorage.setItem(STORAGE.images, JSON.stringify(state.referenceImages));
+        renderReferenceGallery();
+        if ((files?.length || 0) > available) showToast(`Only the first ${available} photo${available === 1 ? "" : "s"} were added. Maximum: ${MAX_REFERENCE_PHOTOS}.`);
+      } catch (error) {
+        showToast(error.message || "Could not add the selected photos.");
+      } finally {
+        el.referenceInput.value = "";
+      }
+    }
+
+    async function captureReferenceFromCamera() {
+      if (!state.modelsReady) { showToast("The face model is not ready yet."); return; }
+      if (!state.stream || el.video.readyState < 2) {
+        showToast("Start the camera first, then capture the reference person.");
+        return;
+      }
+      if (state.referenceImages.length >= MAX_REFERENCE_PHOTOS) {
+        showToast(`You can register up to ${MAX_REFERENCE_PHOTOS} reference photos.`);
+        return;
+      }
+
+      const originalLabel = el.captureReferenceBtn.textContent;
+      el.captureReferenceBtn.disabled = true;
+      el.captureReferenceBtn.textContent = "Hold still…";
+      try {
+        const maxSize = 900;
+        const scale = Math.min(1, maxSize / Math.max(el.video.videoWidth, el.video.videoHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(el.video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(el.video.videoHeight * scale));
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(el.video, 0, 0, canvas.width, canvas.height);
+
+        const results = await faceapi
+          .detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: .45 }))
+          .withFaceLandmarks().withFaceDescriptors();
+
+        if (results.length !== 1) {
+          throw new Error(results.length === 0
+            ? "No clear face was found. Face the camera and try again."
+            : "More than one face was found. Keep only the reference person in view.");
+        }
+
+        const dataUrl = canvas.toDataURL("image/jpeg", .82);
+        const descriptorsWereCurrent = state.referenceDescriptors.length === state.referenceImages.length;
+        state.referenceImages.push(dataUrl);
+        if (descriptorsWereCurrent) {
+          state.referenceDescriptors.push(results[0].descriptor);
+          saveReferenceData();
+        } else {
+          invalidateReferenceDescriptors();
+          localStorage.setItem(STORAGE.images, JSON.stringify(state.referenceImages));
+        }
+        localStorage.setItem(STORAGE.name, getTargetName());
+        renderReferenceGallery();
+
+        const count = state.referenceImages.length;
+        if (descriptorsWereCurrent) {
+          setMagicMessage(`Reference photo ${count} captured. I now remember ${getTargetName()} from ${count} angle${count === 1 ? "" : "s"}.`, "en", true);
+          showToast(`Reference photo ${count} captured and registered.`);
+        } else {
+          showToast(`Reference photo ${count} captured. Press Register Photos to rebuild all face samples.`, 6000);
+        }
+      } catch (error) {
+        console.error(error);
+        showToast(error.message || "Could not capture a reference photo.", 6000);
+      } finally {
+        el.captureReferenceBtn.disabled = false;
+        el.captureReferenceBtn.textContent = originalLabel;
+      }
+    }
+
+    async function registerReferenceFace() {
+      if (!state.modelsReady) { showToast("The face model is not ready yet."); return; }
+      if (!state.referenceImages.length) { showToast("Choose one or more clear reference photos first."); return; }
+
+      el.loadReferenceBtn.disabled = true;
+      const originalLabel = el.loadReferenceBtn.textContent;
+      const validImages = [];
+      const descriptors = [];
+      let skipped = 0;
+      try {
+        for (let index = 0; index < state.referenceImages.length; index += 1) {
+          el.loadReferenceBtn.textContent = `Checking ${index + 1}/${state.referenceImages.length}…`;
+          const image = await dataUrlToImage(state.referenceImages[index]);
+          const results = await faceapi
+            .detectAllFaces(image, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: .45 }))
+            .withFaceLandmarks().withFaceDescriptors();
+
+          if (results.length === 1) {
+            validImages.push(state.referenceImages[index]);
+            descriptors.push(results[0].descriptor);
+          } else {
+            skipped += 1;
+          }
+        }
+
+        if (!descriptors.length) throw new Error("No usable reference face was found. Each photo must contain exactly one clear face.");
+
+        state.referenceImages = validImages;
+        state.referenceDescriptors = descriptors;
+        localStorage.setItem(STORAGE.name, getTargetName());
+        saveReferenceData();
+        renderReferenceGallery();
+        setMagicMessage(`I will remember ${getTargetName()} from ${descriptors.length} face sample${descriptors.length === 1 ? "" : "s"}.`, "en", true);
+        const skippedText = skipped ? ` ${skipped} photo${skipped === 1 ? " was" : "s were"} skipped because it had zero or multiple faces.` : "";
+        showToast(`${descriptors.length} reference face sample${descriptors.length === 1 ? "" : "s"} registered.${skippedText}`, 6500);
+        if (state.stream) startDetectionLoop();
+      } catch (error) {
+        console.error(error);
+        state.referenceDescriptors = [];
+        setStatus(el.faceStatus, "Reference face: error", "error");
+        showToast(error.message || "Reference face registration failed.");
+      } finally {
+        el.loadReferenceBtn.disabled = false;
+        el.loadReferenceBtn.textContent = originalLabel;
+      }
+    }
+
+    function removeReferencePhoto(index) {
+      if (!Number.isInteger(index) || index < 0 || index >= state.referenceImages.length) return;
+      state.referenceImages.splice(index, 1);
+      invalidateReferenceDescriptors();
+      localStorage.setItem(STORAGE.images, JSON.stringify(state.referenceImages));
+      renderReferenceGallery();
+    }
+
+    function clearReference() {
+      state.referenceDescriptors = [];
+      state.referenceImages = [];
+      el.referenceInput.value = "";
+      renderReferenceGallery();
+      localStorage.removeItem(STORAGE.images);
+      localStorage.removeItem(STORAGE.descriptors);
+      localStorage.removeItem(STORAGE.legacyImage);
+      localStorage.removeItem(STORAGE.legacyDescriptor);
+      showToast("Reference photos cleared.");
+    }
+
+    async function stopCamera() {
+      if (state.detectionTimer) clearTimeout(state.detectionTimer);
+      state.detectionTimer = null;
+      state.detecting = false;
+      if (state.stream) state.stream.getTracks().forEach(track => track.stop());
+      state.stream = null;
+      el.video.srcObject = null;
+    }
+    async function startCamera() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        showToast("Camera access requires a supported browser and a secure page (HTTPS or localhost).", 6000);
+        return;
+      }
+      await stopCamera();
+      el.startCameraBtn.disabled = true;
+      el.startCameraMainBtn.disabled = true;
+      try {
+        state.stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: state.facingMode }, width: { ideal: 1280 }, height: { ideal: 720 } }
+        });
+        el.video.srcObject = state.stream;
+        await el.video.play();
+        el.cameraPlaceholder.hidden = true;
+        el.switchCameraBtn.disabled = false;
+        el.mirrorSurface.classList.toggle("back-camera", state.facingMode === "environment");
+        setStatus(el.cameraStatus, "Camera: on", "ok");
+        setMagicMessage("I can see the faces…", "en");
+        resizeOverlay();
+        startDetectionLoop();
+      } catch (error) {
+        console.error(error);
+        setStatus(el.cameraStatus, "Camera: permission/error", "error");
+        el.cameraPlaceholder.hidden = false;
+        showToast("Camera permission was not granted. Enable Camera access in the browser.", 6000);
+      } finally {
+        el.startCameraBtn.disabled = false;
+        el.startCameraMainBtn.disabled = false;
+      }
+    }
+    async function switchCamera() {
+      state.facingMode = state.facingMode === "user" ? "environment" : "user";
+      await startCamera();
+    }
+
+    function resizeOverlay() {
+      const rect = el.video.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      el.overlay.width = Math.max(1, Math.round(rect.width * dpr));
+      el.overlay.height = Math.max(1, Math.round(rect.height * dpr));
+      el.overlay.style.width = `${rect.width}px`;
+      el.overlay.style.height = `${rect.height}px`;
+    }
+    function matchDescriptor(descriptor) {
+      if (!state.referenceDescriptors.length) return { matched: false, distance: null };
+      const distances = state.referenceDescriptors
+        .map(reference => faceapi.euclideanDistance(reference, descriptor))
+        .sort((a, b) => a - b);
+      // Use the mean of the two closest reference samples when available.
+      // This is more stable than trusting one photo, while still allowing angle variation.
+      const sampleCount = Math.min(2, distances.length);
+      const distance = distances.slice(0, sampleCount).reduce((sum, value) => sum + value, 0) / sampleCount;
+      return { matched: distance <= state.matchThreshold, distance };
+    }
+    function drawDetections(detections) {
+      const ctx = el.overlay.getContext("2d");
+      const dpr = window.devicePixelRatio || 1;
+      ctx.clearRect(0, 0, el.overlay.width, el.overlay.height);
+      if (!el.video.videoWidth || !el.video.videoHeight) return;
+      const displaySize = { width: el.overlay.width / dpr, height: el.overlay.height / dpr };
+      const resized = faceapi.resizeResults(detections, displaySize);
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.lineWidth = 3;
+      ctx.font = "700 15px Segoe UI, Tahoma, sans-serif";
+      ctx.textBaseline = "top";
+
+      resized.forEach(item => {
+        const { matched } = matchDescriptor(item.descriptor);
+        const color = matched ? "#3dde86" : "#ff5268";
+        const box = item.detection.box;
+        // The selfie video is mirrored, but the overlay canvas is not. Mirror only
+        // the box X coordinate so labels remain readable instead of appearing reversed.
+        const boxX = state.facingMode === "user" ? displaySize.width - box.x - box.width : box.x;
+        ctx.strokeStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 12;
+        ctx.strokeRect(boxX, box.y, box.width, box.height);
+        ctx.shadowBlur = 0;
+
+        // Unknown faces keep only the red outline. A label is shown only for a match.
+        if (matched) {
+          const targetName = getTargetName();
+          const label = containsPersian(targetName) ? `این ${targetName} است` : `This is ${targetName}`;
+          const textWidth = Math.min(displaySize.width, ctx.measureText(label).width + 16);
+          const labelX = Math.max(0, Math.min(boxX, displaySize.width - textWidth));
+          const labelY = Math.max(0, box.y - 28);
+          ctx.fillStyle = color;
+          ctx.fillRect(labelX, labelY, textWidth, 24);
+          ctx.fillStyle = "#100516";
+          ctx.direction = containsPersian(label) ? "rtl" : "ltr";
+          ctx.textAlign = containsPersian(label) ? "right" : "left";
+          ctx.fillText(label, containsPersian(label) ? labelX + textWidth - 8 : labelX + 8, labelY + 3);
+          ctx.direction = "ltr";
+          ctx.textAlign = "left";
+        }
+      });
+      ctx.restore();
+    }
+    async function detectOnce() {
+      if (!state.modelsReady || !state.stream || el.video.readyState < 2) return;
+      try {
+        const results = await faceapi
+          .detectAllFaces(el.video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: .42 }))
+          .withFaceLandmarks().withFaceDescriptors();
+        state.lastDetections = results;
+        drawDetections(results);
+      } catch (error) { console.warn("Detection error:", error); }
+    }
+    function startDetectionLoop() {
+      if (state.detecting) return;
+      state.detecting = true;
+      const loop = async () => {
+        if (!state.detecting) return;
+        await detectOnce();
+        state.detectionTimer = setTimeout(loop, DETECTION_INTERVAL_MS);
+      };
+      loop();
+    }
+
+    function findScene(question) {
+      const q = normalize(question);
+      return SCENES.find(scene => scene.keywords.some(keyword => q.includes(normalize(keyword)))) || null;
+    }
+    function setSceneCard(image, name, result, lang, stateClass = "") {
+      el.sceneCard.className = `scene-card ${stateClass}`.trim();
+      el.sceneCard.dir = textDirection(lang);
+      el.sceneImage.src = image;
+      el.sceneImage.alt = name;
+      el.sceneName.textContent = name;
+      el.sceneResult.textContent = result;
+    }
+    function closeScene() {
+      if (state.sceneRunning) return;
+      el.sceneOverlay.hidden = true;
+    }
+    async function runScene(scene, lang) {
+      if (state.sceneRunning) return;
+      state.sceneRunning = true;
+      el.askBtn.disabled = true;
+      el.micBtn.disabled = true;
+      el.sceneOverlay.hidden = false;
+      const content = scene[lang];
+      setSceneCard(IMAGES.winner, lang === "fa" ? "آینه در حال جست‌وجوست…" : "The mirror is searching…", content.intro, lang);
+      await setMagicMessage(content.intro, lang, true);
+      await sleep(SPEECH_PAUSE_MS);
+
+      for (let i = 0; i < content.candidates.length; i += 1) {
+        const [name, rejection] = content.candidates[i];
+        const maybe = lang === "fa" ? `شاید ${name} باشد؟` : `Could it be ${name}?`;
+        setSceneCard(scene.images[i], name, maybe, lang);
+        await setMagicMessage(maybe, lang, true);
+        await sleep(SPEECH_PAUSE_MS);
+        setSceneCard(scene.images[i], name, rejection, lang, "rejected");
+        await setMagicMessage(rejection, lang, true);
+        await sleep(SPEECH_PAUSE_MS);
+      }
+
+      const winnerText = content.winner.replaceAll("{name}", getTargetName());
+      setSceneCard(state.referenceImages[0] || IMAGES.winner, getTargetName(), content.winnerSubtitle, lang, "winner");
+      await setMagicMessage(winnerText, lang, true);
+      state.sceneRunning = false;
+      el.askBtn.disabled = false;
+      el.micBtn.disabled = false;
+    }
+
+    async function askMirror() {
+      const question = el.questionInput.value.trim();
+      const lang = detectLanguage(question);
+      if (!state.referenceDescriptors.length) {
+        showToast(lang === "fa" ? "ابتدا از بخش تنظیمات، عکس مرجع را ثبت کنید." : "Register a reference face in Settings first.");
+        openSettings();
+        return;
+      }
+      if (!question) {
+        showToast("Type a question or ask by voice. / سؤال را بنویسید یا با صدا بپرسید.");
+        return;
+      }
+      const scene = findScene(question);
+      if (!scene) {
+        const message = lang === "fa" ? "این سؤال هنوز در کتاب جادویی من ثبت نشده است." : "That question is not in my magic book yet.";
+        setMagicMessage(message, lang, true);
+        showToast(lang === "fa" ? "می‌توانید بعداً سناریوی جدیدی به کد اضافه کنید." : "A new scene can be added to the code later.");
+        return;
+      }
+      await runScene(scene, lang);
+    }
+
+    function setupSpeechRecognition() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        el.micBtn.disabled = true;
+        el.micBtn.title = "Voice recognition is not supported in this browser";
+        return;
+      }
+      const recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+      state.recognition = recognition;
+
+      const clearVoiceTimers = () => {
+        clearTimeout(state.recognitionSilenceTimer);
+        clearTimeout(state.recognitionMaxTimer);
+        state.recognitionSilenceTimer = null;
+        state.recognitionMaxTimer = null;
+      };
+
+      const finishListening = () => {
+        if (!state.listening) return;
+        state.listening = false;
+        clearVoiceTimers();
+        try { recognition.stop(); } catch (error) { console.warn(error); }
+        el.micBtn.classList.remove("listening");
+        const transcript = state.recognitionTranscript.trim();
+        if (transcript) {
+          el.questionInput.value = transcript;
+          setTimeout(askMirror, 350);
+        }
+      };
+
+      const resetSilenceTimer = () => {
+        clearTimeout(state.recognitionSilenceTimer);
+        state.recognitionSilenceTimer = setTimeout(finishListening, VOICE_SILENCE_MS);
+      };
+
+      el.micBtn.addEventListener("click", () => {
+        if (state.sceneRunning) return;
+        if (state.listening) { finishListening(); return; }
+        state.recognitionTranscript = "";
+        state.recognitionCommitted = "";
+        state.listening = true;
+        recognition.lang = el.speechLanguage.value;
+        clearVoiceTimers();
+        state.recognitionMaxTimer = setTimeout(finishListening, VOICE_MAX_LISTEN_MS);
+        try { recognition.start(); } catch (error) {
+          state.listening = false;
+          clearVoiceTimers();
+          console.warn(error);
+        }
+      });
+
+      recognition.addEventListener("start", () => {
+        el.micBtn.classList.add("listening");
+        const fa = el.speechLanguage.value === "fa-IR";
+        setMagicMessage(fa ? "گوش می‌دهم… جمله‌تان را کامل بگویید." : "I am listening… Take your time and finish the question.", fa ? "fa" : "en");
+      });
+
+      recognition.addEventListener("result", event => {
+        let transcript = "";
+        for (let i = 0; i < event.results.length; i += 1) {
+          transcript += `${event.results[i][0].transcript} `;
+        }
+        const currentSession = transcript.trim();
+        state.recognitionTranscript = `${state.recognitionCommitted} ${currentSession}`.trim();
+        el.questionInput.value = state.recognitionTranscript;
+        resetSilenceTimer();
+      });
+
+      recognition.addEventListener("end", () => {
+        el.micBtn.classList.remove("listening");
+        // Some browsers end a recognition session early. Restart while the longer
+        // listening window is still active, unless we deliberately finished it.
+        if (state.listening) {
+          state.recognitionCommitted = state.recognitionTranscript;
+          setTimeout(() => {
+            if (!state.listening) return;
+            try { recognition.start(); } catch (error) { console.warn(error); finishListening(); }
+          }, 250);
+        }
+      });
+
+      recognition.addEventListener("error", event => {
+        if (event.error === "no-speech" && state.listening) return;
+        state.listening = false;
+        clearVoiceTimers();
+        el.micBtn.classList.remove("listening");
+        showToast(`Voice recognition error: ${event.error}`);
+      });
+    }
+    function bindEvents() {
+      el.settingsBtn.addEventListener("click", openSettings);
+      el.closeSettingsBtn.addEventListener("click", closeSettings);
+      el.settingsBackdrop.addEventListener("click", closeSettings);
+      document.addEventListener("keydown", event => { if (event.key === "Escape") { closeSettings(); closeScene(); } });
+      el.sceneCloseBtn.addEventListener("click", event => { event.stopPropagation(); closeScene(); });
+      el.sceneOverlay.addEventListener("click", closeScene);
+
+      el.referenceInput.addEventListener("change", () => addReferencePhotos(el.referenceInput.files));
+      el.referenceGallery.addEventListener("click", event => {
+        const button = event.target.closest("button[data-reference-index]");
+        if (!button) return;
+        removeReferencePhoto(Number(button.dataset.referenceIndex));
+      });
+      el.captureReferenceBtn.addEventListener("click", captureReferenceFromCamera);
+      el.loadReferenceBtn.addEventListener("click", registerReferenceFace);
+      el.clearReferenceBtn.addEventListener("click", clearReference);
+      el.targetName.addEventListener("change", () => localStorage.setItem(STORAGE.name, getTargetName()));
+      el.startCameraBtn.addEventListener("click", startCamera);
+      el.startCameraMainBtn.addEventListener("click", startCamera);
+      el.switchCameraBtn.addEventListener("click", switchCamera);
+      el.askBtn.addEventListener("click", askMirror);
+      el.questionInput.addEventListener("keydown", event => { if (event.key === "Enter") askMirror(); });
+      el.speechLanguage.addEventListener("change", () => localStorage.setItem(STORAGE.speechLanguage, el.speechLanguage.value));
+      el.matchThreshold.addEventListener("input", () => {
+        state.matchThreshold = Number(el.matchThreshold.value);
+        el.thresholdValue.textContent = state.matchThreshold.toFixed(2);
+        localStorage.setItem(STORAGE.threshold, String(state.matchThreshold));
+      });
+      window.addEventListener("resize", () => {
+        resizeOverlay();
+        if (state.lastDetections.length) drawDetections(state.lastDetections);
+      });
+      window.addEventListener("beforeunload", stopCamera);
+    }
+
+    async function init() {
+      restoreSettings();
+      bindEvents();
+      setupSpeechRecognition();
+      await loadModels();
+    }
+    init();
+  })();
+  </script>
+</body>
+</html>
