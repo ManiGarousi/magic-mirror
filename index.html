@@ -196,6 +196,31 @@
     }
     .magic-message[dir="rtl"] { font-family: Tahoma, "Segoe UI", sans-serif; }
 
+    .wake-indicator {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      z-index: 8;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 32px;
+      padding: 6px 10px;
+      border: 1px solid rgba(255,255,255,.16);
+      border-radius: 999px;
+      background: rgba(12,4,20,.62);
+      color: #d8cadc;
+      backdrop-filter: blur(10px);
+      font-size: 12px;
+      pointer-events: none;
+    }
+    .wake-indicator::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #746b79; }
+    .wake-indicator.listening { color: #dfffea; border-color: rgba(61,222,134,.44); }
+    .wake-indicator.listening::before { background: #3dde86; box-shadow: 0 0 0 5px rgba(61,222,134,.13); animation: wakePulse 1.5s infinite; }
+    .wake-indicator.conversation { color: #fff2bd; border-color: rgba(239,196,93,.50); }
+    .wake-indicator.conversation::before { background: #efc45d; box-shadow: 0 0 0 5px rgba(239,196,93,.13); }
+    @keyframes wakePulse { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+
     .question-dock {
       position: absolute;
       z-index: 8;
@@ -514,6 +539,7 @@
         </div>
 
         <div id="magicMessage" class="magic-message" aria-live="polite">Loading the magic…</div>
+        <div id="wakeIndicator" class="wake-indicator" hidden aria-live="polite">Wake mode off</div>
 
         <div id="suggestionPanel" class="suggestion-panel" hidden aria-live="polite">
           <div id="suggestionText" class="suggestion-text" dir="auto"></div>
@@ -525,6 +551,7 @@
           <input id="questionInput" type="text" dir="auto" autocomplete="off"
                  placeholder="Ask in English or Persian… / فارسی یا انگلیسی بپرسید" />
           <select id="speechLanguage" class="language-select" aria-label="Voice language" title="Voice language">
+            <option value="auto">AUTO</option>
             <option value="en-US">EN</option>
             <option value="fa-IR">FA</option>
           </select>
@@ -581,6 +608,15 @@
         <input id="matchThreshold" type="range" min="0.35" max="0.65" step="0.01" value="0.48" />
         <small>Lower is stricter. This is for entertainment, not secure identity verification.</small>
       </div>
+    </section>
+
+    <section class="settings-section">
+      <h3>Wake-up & Conversation</h3>
+      <div class="settings-actions">
+        <button id="toggleWakeBtn" class="primary-button" type="button">Enable Wake Mode</button>
+      </div>
+      <div id="wakeStatus" class="status-pill">Wake mode: off</div>
+      <small>Tap once and allow microphone access. While this page is open and active, say “Hey Mirror”, “Hey Magic Mirror”, “هی آینه” or “هی آینه جادویی”. AUTO alternates English and Persian listening. Mobile browsers may pause wake listening when the screen locks or the tab goes to the background.</small>
     </section>
 
     <section class="settings-section">
@@ -692,9 +728,12 @@
       "https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/weights"
     ];
     const DETECTION_INTERVAL_MS = 180;
-    const VOICE_SILENCE_MS = 3600;
-    const VOICE_MAX_LISTEN_MS = 24000;
+    const VOICE_SILENCE_MS = 4200;
+    const VOICE_MAX_LISTEN_MS = 30000;
     const SPEECH_PAUSE_MS = 650;
+    const WAKE_LANGUAGE_SWITCH_MS = 8000;
+    const FACE_LOOKUP_MS = 2000;
+    const RESULT_HOLD_MS = 4000;
     const STORAGE = {
       name: "magicMirror.name",
       images: "magicMirror.referenceImages",
@@ -714,6 +753,7 @@
       startCameraBtn: $("startCameraBtn"), startCameraMainBtn: $("startCameraMainBtn"), switchCameraBtn: $("switchCameraBtn"),
       video: $("video"), overlay: $("overlay"), mirrorSurface: $("mirrorSurface"), cameraPlaceholder: $("cameraPlaceholder"), magicMessage: $("magicMessage"),
       questionInput: $("questionInput"), speechLanguage: $("speechLanguage"), micBtn: $("micBtn"), askBtn: $("askBtn"),
+      wakeIndicator: $("wakeIndicator"), toggleWakeBtn: $("toggleWakeBtn"), wakeStatus: $("wakeStatus"),
       suggestionPanel: $("suggestionPanel"), suggestionText: $("suggestionText"), suggestYesBtn: $("suggestYesBtn"), suggestNoBtn: $("suggestNoBtn"),
       sceneOverlay: $("sceneOverlay"), sceneCard: $("sceneCard"), sceneImage: $("sceneImage"), sceneName: $("sceneName"), sceneResult: $("sceneResult"), sceneCloseBtn: $("sceneCloseBtn"),
       matchThreshold: $("matchThreshold"), thresholdValue: $("thresholdValue"), modelStatus: $("modelStatus"), cameraStatus: $("cameraStatus"), faceStatus: $("faceStatus")
@@ -731,10 +771,20 @@
       sceneRunning: false,
       recognition: null,
       listening: false,
+      speaking: false,
       recognitionTranscript: "",
       recognitionSilenceTimer: null,
       recognitionMaxTimer: null,
       recognitionAlternatives: [],
+      voiceMode: "idle",
+      voiceDesiredMode: "idle",
+      voiceDesiredLanguage: "auto",
+      voiceRestartTimer: null,
+      wakeSwitchTimer: null,
+      wakeLanguageIndex: 0,
+      wakeEnabled: false,
+      conversationActive: false,
+      conversationLanguage: "en",
       pendingScene: null,
       pendingLanguage: "en",
       matchThreshold: 0.48
@@ -769,6 +819,10 @@
     function speak(text, lang) {
       return new Promise(resolve => {
         if (!("speechSynthesis" in window) || !text) { resolve(); return; }
+        const resumeMode = state.voiceDesiredMode;
+        const resumeLanguage = state.voiceDesiredLanguage;
+        stopVoiceRecognition(false);
+        state.speaking = true;
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = lang === "fa" ? "fa-IR" : "en-US";
@@ -778,12 +832,16 @@
         const finish = () => {
           if (finished) return;
           finished = true;
+          state.speaking = false;
           resolve();
+          if (state.voiceDesiredMode !== "idle" && state.voiceDesiredMode === resumeMode && !state.sceneRunning) {
+            state.voiceDesiredLanguage = resumeLanguage;
+            scheduleVoiceRestart(450);
+          }
         };
         utterance.onend = finish;
         utterance.onerror = finish;
         window.speechSynthesis.speak(utterance);
-        // Fallback for browsers that occasionally omit the end event.
         const estimatedMs = Math.max(2200, String(text).length * (lang === "fa" ? 95 : 78));
         setTimeout(finish, estimatedMs + 2200);
       });
@@ -911,7 +969,7 @@
       el.thresholdValue.textContent = state.matchThreshold.toFixed(2);
 
       const savedSpeechLanguage = localStorage.getItem(STORAGE.speechLanguage);
-      if (["en-US", "fa-IR"].includes(savedSpeechLanguage)) el.speechLanguage.value = savedSpeechLanguage;
+      if (["auto", "en-US", "fa-IR"].includes(savedSpeechLanguage)) el.speechLanguage.value = savedSpeechLanguage;
 
       try {
         const imagesRaw = localStorage.getItem(STORAGE.images);
@@ -1135,7 +1193,7 @@
       state.stream = null;
       el.video.srcObject = null;
     }
-    async function startCamera() {
+    async function startCamera(options = {}) {
       if (!navigator.mediaDevices?.getUserMedia) {
         showToast("Camera access requires a supported browser and a secure page (HTTPS or localhost).", 6000);
         return;
@@ -1154,7 +1212,7 @@
         el.switchCameraBtn.disabled = false;
         el.mirrorSurface.classList.toggle("back-camera", state.facingMode === "environment");
         setStatus(el.cameraStatus, "Camera: on", "ok");
-        setMagicMessage("I can see the faces…", "en");
+        if (options?.silent !== true) setMagicMessage("I can see the faces…", "en");
         resizeOverlay();
         startDetectionLoop();
       } catch (error) {
@@ -1242,6 +1300,220 @@
       loop();
     }
 
+    function updateWakeUi() {
+      el.toggleWakeBtn.textContent = state.wakeEnabled ? "Disable Wake Mode" : "Enable Wake Mode";
+      el.wakeStatus.textContent = state.wakeEnabled
+        ? (state.conversationActive ? "Wake mode: conversation active" : "Wake mode: listening")
+        : "Wake mode: off";
+      el.wakeStatus.classList.toggle("ok", state.wakeEnabled);
+      el.wakeIndicator.hidden = !state.wakeEnabled;
+      el.wakeIndicator.classList.toggle("listening", state.wakeEnabled && !state.conversationActive);
+      el.wakeIndicator.classList.toggle("conversation", state.conversationActive);
+      el.wakeIndicator.textContent = state.conversationActive
+        ? "Conversation active"
+        : (state.wakeEnabled ? "Say Hey Mirror" : "Wake mode off");
+    }
+
+    function clearVoiceTimers(includeMax = true) {
+      clearTimeout(state.recognitionSilenceTimer);
+      clearTimeout(state.wakeSwitchTimer);
+      if (includeMax) clearTimeout(state.recognitionMaxTimer);
+      state.recognitionSilenceTimer = null;
+      state.wakeSwitchTimer = null;
+      if (includeMax) state.recognitionMaxTimer = null;
+    }
+
+    function stopVoiceRecognition(clearDesired = true) {
+      clearTimeout(state.voiceRestartTimer);
+      state.voiceRestartTimer = null;
+      clearVoiceTimers(clearDesired);
+      if (clearDesired) {
+        state.voiceDesiredMode = "idle";
+        state.voiceMode = "idle";
+      }
+      state.listening = false;
+      el.micBtn.classList.remove("listening");
+      try { state.recognition?.abort(); } catch (error) { console.warn(error); }
+    }
+
+    function scheduleVoiceRestart(delay = 350) {
+      clearTimeout(state.voiceRestartTimer);
+      if (state.speaking || state.sceneRunning || state.voiceDesiredMode === "idle") return;
+      state.voiceRestartTimer = setTimeout(() => {
+        if (state.speaking || state.sceneRunning || state.voiceDesiredMode === "idle") return;
+        startVoiceRecognition(state.voiceDesiredMode, state.voiceDesiredLanguage, false);
+      }, delay);
+    }
+
+    function resolveRecognitionLanguage(mode, requestedLanguage) {
+      if (mode === "wake" && el.speechLanguage.value === "auto") {
+        return state.wakeLanguageIndex % 2 === 0 ? "fa-IR" : "en-US";
+      }
+      if (requestedLanguage === "fa" || requestedLanguage === "fa-IR") return "fa-IR";
+      if (requestedLanguage === "en" || requestedLanguage === "en-US") return "en-US";
+      if (el.speechLanguage.value === "fa-IR" || el.speechLanguage.value === "en-US") return el.speechLanguage.value;
+      return state.conversationLanguage === "fa" ? "fa-IR" : "en-US";
+    }
+
+    function startVoiceRecognition(mode, requestedLanguage = "auto", resetTranscript = true) {
+      if (!state.recognition || state.speaking || state.sceneRunning) return;
+      clearTimeout(state.voiceRestartTimer);
+      state.voiceRestartTimer = null;
+      if (state.listening) {
+        try { state.recognition.abort(); } catch (error) { console.warn(error); }
+      }
+      if (resetTranscript) {
+        state.recognitionTranscript = "";
+        state.recognitionAlternatives = [];
+        clearTimeout(state.recognitionSilenceTimer);
+        clearTimeout(state.recognitionMaxTimer);
+      }
+      state.voiceMode = mode;
+      state.voiceDesiredMode = mode;
+      state.voiceDesiredLanguage = requestedLanguage;
+      state.listening = true;
+      state.recognition.lang = resolveRecognitionLanguage(mode, requestedLanguage);
+      if (mode === "question" && resetTranscript) {
+        state.recognitionMaxTimer = setTimeout(finishQuestionListening, VOICE_MAX_LISTEN_MS);
+      }
+      if (mode === "wake" && el.speechLanguage.value === "auto") {
+        clearTimeout(state.wakeSwitchTimer);
+        state.wakeSwitchTimer = setTimeout(() => {
+          if (state.voiceDesiredMode !== "wake" || state.conversationActive) return;
+          state.wakeLanguageIndex += 1;
+          state.listening = false;
+          try { state.recognition.abort(); } catch (error) { console.warn(error); }
+          scheduleVoiceRestart(300);
+        }, WAKE_LANGUAGE_SWITCH_MS);
+      }
+      try { state.recognition.start(); } catch (error) {
+        state.listening = false;
+        console.warn(error);
+        scheduleVoiceRestart(500);
+      }
+    }
+
+    function wakeCommandFromText(text) {
+      const raw = String(text || "").trim();
+      const patterns = [
+        { lang: "fa", re: /(?:^|\s)(?:هی|های|سلام)\s+(?:آینه|آیینه)(?:\s+جادویی)?(?:\s|$)/i },
+        { lang: "fa", re: /(?:^|\s)(?:آینه|آیینه)\s+جادویی(?:\s|$)/i },
+        { lang: "en", re: /(?:^|\s)(?:hey|hi|hello)\s+(?:magic\s+)?mirror(?:\s|$)/i },
+        { lang: "en", re: /(?:^|\s)magic\s+mirror(?:\s|$)/i }
+      ];
+      for (const item of patterns) {
+        const match = raw.match(item.re);
+        if (match) return { matched: true, lang: item.lang, remainder: raw.replace(item.re, " ").trim() };
+      }
+      const phrases = [
+        ["هی آینه", "fa"], ["هی آیینه", "fa"], ["هی آینه جادویی", "fa"],
+        ["hey mirror", "en"], ["hey magic mirror", "en"], ["magic mirror", "en"]
+      ];
+      let best = { score: 0, lang: "en" };
+      for (const [phrase, lang] of phrases) {
+        const score = keywordScore(raw, phrase);
+        if (score > best.score) best = { score, lang };
+      }
+      return best.score >= .67 ? { matched: true, lang: best.lang, remainder: "" } : { matched: false, lang: "en", remainder: "" };
+    }
+
+    function referenceIsVisible() {
+      return state.lastDetections.some(item => matchDescriptor(item.descriptor).matched);
+    }
+
+    async function waitForReferenceInView(durationMs = FACE_LOOKUP_MS) {
+      const deadline = Date.now() + durationMs;
+      while (Date.now() < deadline) {
+        await detectOnce();
+        if (referenceIsVisible()) return true;
+        await sleep(260);
+      }
+      return referenceIsVisible();
+    }
+
+    function startWakeListening() {
+      if (!state.wakeEnabled || state.conversationActive || state.sceneRunning) return;
+      state.voiceDesiredMode = "wake";
+      state.voiceDesiredLanguage = "auto";
+      updateWakeUi();
+      startVoiceRecognition("wake", "auto", true);
+    }
+
+    function startQuestionListening(lang = state.conversationLanguage) {
+      if (state.sceneRunning) return;
+      state.conversationLanguage = lang;
+      updateWakeUi();
+      startVoiceRecognition("question", lang, true);
+    }
+
+    async function handleWakeCommand(lang, remainder = "") {
+      stopVoiceRecognition(true);
+      state.conversationActive = true;
+      state.conversationLanguage = lang;
+      hideSuggestion();
+      updateWakeUi();
+      closeSettings();
+      el.sceneOverlay.hidden = true;
+      if (!state.stream) await startCamera({ silent: true });
+      const prompt = lang === "fa"
+        ? "بفرمایید ارباب، چه سؤالی دارید؟"
+        : "At your service, my master. What would you like to ask?";
+      await setMagicMessage(prompt, lang, true);
+      if (remainder) {
+        el.questionInput.value = remainder;
+        await askMirror();
+      } else {
+        startQuestionListening(lang);
+      }
+    }
+
+    async function toggleWakeMode() {
+      if (!state.recognition) {
+        showToast("Wake mode needs browser speech recognition. Use Chrome on Android or desktop. / حالت بیدارباش به تشخیص صدای مرورگر نیاز دارد.", 7000);
+        return;
+      }
+      if (state.wakeEnabled) {
+        state.wakeEnabled = false;
+        state.conversationActive = false;
+        stopVoiceRecognition(true);
+        updateWakeUi();
+        await setMagicMessage("Wake mode is off.", "en", false);
+        return;
+      }
+      state.wakeEnabled = true;
+      state.conversationActive = false;
+      updateWakeUi();
+      closeSettings();
+      const message = "Wake mode is ready. Say Hey Mirror or هی آینه.";
+      await setMagicMessage(message, "en", false);
+      startWakeListening();
+    }
+
+    function isConversationEnd(text) {
+      const q = normalize(text);
+      return ["خداحافظ", "فعلا", "دیگه نه", "نه ممنون", "تمام", "bye", "goodbye", "no more", "that is all", "thats all", "nothing else"].some(word => q.includes(normalize(word)));
+    }
+
+    async function finishConversation(lang) {
+      stopVoiceRecognition(true);
+      state.conversationActive = false;
+      updateWakeUi();
+      const text = lang === "fa" ? "چشم ارباب. هر وقت خواستید، دوباره صدایم کنید." : "As you wish, my master. Call me whenever you need me.";
+      await setMagicMessage(text, lang, true);
+      if (state.wakeEnabled) startWakeListening();
+    }
+
+    async function askForAnotherQuestion(lang) {
+      if (!state.conversationActive) {
+        if (state.wakeEnabled) startWakeListening();
+        return;
+      }
+      const text = lang === "fa" ? "سؤال دیگری هم دارید، ارباب؟" : "Do you have another question, my master?";
+      await setMagicMessage(text, lang, true);
+      el.questionInput.value = "";
+      startQuestionListening(lang);
+    }
+
     function tokenize(text) {
       return normalize(text)
         .replace(/\b(the|a|an|is|are|who|what|show|me|please|person|one|of|all|را|رو|به|من|نشون|نشان|بده|کی|چه|کسی|فرد)\b/g, " ")
@@ -1293,7 +1565,7 @@
       state.pendingScene = null;
       el.suggestionPanel.hidden = true;
     }
-    function showSceneSuggestion(scene, lang) {
+    async function showSceneSuggestion(scene, lang) {
       state.pendingScene = scene;
       state.pendingLanguage = lang;
       const labels = {
@@ -1310,7 +1582,8 @@
       el.suggestYesBtn.textContent = lang === "fa" ? "بله" : "Yes";
       el.suggestNoBtn.textContent = lang === "fa" ? "نه" : "No";
       el.suggestionPanel.hidden = false;
-      setMagicMessage(message, lang, true);
+      await setMagicMessage(message, lang, true);
+      if (state.conversationActive) startQuestionListening(lang);
     }
     function isYes(text) {
       const q = normalize(text);
@@ -1332,14 +1605,43 @@
       if (state.sceneRunning) return;
       el.sceneOverlay.hidden = true;
     }
+    async function completeSceneTurn(lang, keepCardForManual = true) {
+      state.sceneRunning = false;
+      el.askBtn.disabled = false;
+      el.micBtn.disabled = false;
+      if (state.conversationActive) {
+        el.sceneOverlay.hidden = true;
+        await askForAnotherQuestion(lang);
+      } else {
+        if (!keepCardForManual) el.sceneOverlay.hidden = true;
+        if (state.wakeEnabled) startWakeListening();
+      }
+    }
+
     async function runScene(scene, lang) {
       if (state.sceneRunning) return;
       hideSuggestion();
+      stopVoiceRecognition(true);
       state.sceneRunning = true;
       el.askBtn.disabled = true;
       el.micBtn.disabled = true;
-      el.sceneOverlay.hidden = false;
       const content = scene[lang];
+
+      if (scene.id === "fairest" && state.stream) {
+        el.sceneOverlay.hidden = true;
+        const foundInMirror = await waitForReferenceInView(FACE_LOOKUP_MS);
+        if (foundInMirror) {
+          const directText = lang === "fa"
+            ? "همین بود؛ زیباترینی که دنبالش می‌گشتیم!"
+            : "There they are—the fairest one we were looking for!";
+          await setMagicMessage(directText, lang, true);
+          await sleep(RESULT_HOLD_MS);
+          await completeSceneTurn(lang, false);
+          return;
+        }
+      }
+
+      el.sceneOverlay.hidden = false;
       setSceneCard(IMAGES.winner, lang === "fa" ? "آینه در حال جست‌وجوست…" : "The mirror is searching…", content.intro, lang);
       await setMagicMessage(content.intro, lang, true);
       await sleep(SPEECH_PAUSE_MS);
@@ -1358,14 +1660,19 @@
       const winnerText = content.winner.replaceAll("{name}", getTargetName());
       setSceneCard(state.referenceImages[0] || IMAGES.winner, getTargetName(), content.winnerSubtitle, lang, "winner");
       await setMagicMessage(winnerText, lang, true);
-      state.sceneRunning = false;
-      el.askBtn.disabled = false;
-      el.micBtn.disabled = false;
+      if (state.conversationActive) await sleep(RESULT_HOLD_MS);
+      await completeSceneTurn(lang, true);
     }
 
     async function askMirror() {
       const question = el.questionInput.value.trim();
-      const lang = detectLanguage(question);
+      const lang = detectLanguage(question || (state.conversationLanguage === "fa" ? "س" : "q"));
+      stopVoiceRecognition(true);
+
+      if (state.conversationActive && isConversationEnd(question)) {
+        await finishConversation(lang);
+        return;
+      }
       if (!state.referenceDescriptors.length) {
         showToast(lang === "fa" ? "ابتدا از بخش تنظیمات، عکس مرجع را ثبت کنید." : "Register a reference face in Settings first.");
         openSettings();
@@ -1373,6 +1680,7 @@
       }
       if (!question) {
         showToast("Type a question or tap the microphone. / سؤال را بنویسید یا روی میکروفون بزنید.");
+        if (state.conversationActive) startQuestionListening(lang);
         return;
       }
 
@@ -1388,6 +1696,8 @@
           hideSuggestion();
           const message = lang === "fa" ? "باشه؛ سؤال دیگری بپرس." : "All right. Ask me another question.";
           await setMagicMessage(message, lang, true);
+          if (state.conversationActive) startQuestionListening(lang);
+          else if (state.wakeEnabled) startWakeListening();
           return;
         }
         hideSuggestion();
@@ -1400,20 +1710,43 @@
         return;
       }
 
-      // A weak but meaningful similarity suggests the closest scene. Completely
-      // unfamiliar questions fall back to the mirror's main beauty scene.
       const suggestion = best && best.score >= .18
         ? best.scene
         : SCENES.find(scene => scene.id === "fairest");
-      showSceneSuggestion(suggestion, lang);
+      await showSceneSuggestion(suggestion, lang);
+    }
+
+    async function finishQuestionListening() {
+      if (state.voiceDesiredMode !== "question" && state.voiceMode !== "question") return;
+      const transcript = state.recognitionTranscript.trim();
+      const alternatives = state.recognitionAlternatives.slice();
+      stopVoiceRecognition(true);
+      if (!transcript) {
+        if (state.conversationActive) {
+          const lang = state.conversationLanguage;
+          await setMagicMessage(lang === "fa" ? "صدایتان را نشنیدم؛ دوباره بفرمایید." : "I did not hear you. Please ask again.", lang, true);
+          startQuestionListening(lang);
+        }
+        return;
+      }
+      const candidates = [{ text: transcript, confidence: .55 }, ...alternatives]
+        .filter((item, index, array) => item.text && array.findIndex(other => normalize(other.text) === normalize(item.text)) === index);
+      const rankedTranscripts = candidates.map(item => {
+        const sceneScore = rankScenes(item.text)[0]?.score || 0;
+        return { ...item, total: sceneScore * .78 + item.confidence * .22 };
+      }).sort((a, b) => b.total - a.total);
+      el.questionInput.value = rankedTranscripts[0]?.text || transcript;
+      await askMirror();
     }
 
     function setupSpeechRecognition() {
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognition) {
         el.micBtn.classList.add("unsupported");
-        el.micBtn.title = "This browser does not provide speech recognition. Use Chrome on Android/desktop or type the question.";
+        el.micBtn.title = "Speech recognition is unavailable. Use Chrome on Android/desktop or type the question.";
         el.micBtn.addEventListener("click", () => showToast("Voice recognition is unavailable in this browser. Try Chrome, or type the question. / تشخیص صدا در این مرورگر در دسترس نیست."));
+        el.toggleWakeBtn.disabled = true;
+        el.wakeStatus.textContent = "Wake mode: unsupported by this browser";
         return;
       }
       const recognition = new SpeechRecognition();
@@ -1422,58 +1755,14 @@
       recognition.maxAlternatives = 5;
       state.recognition = recognition;
 
-      const clearVoiceTimers = () => {
-        clearTimeout(state.recognitionSilenceTimer);
-        clearTimeout(state.recognitionMaxTimer);
-        state.recognitionSilenceTimer = null;
-        state.recognitionMaxTimer = null;
-      };
-
-      const finishListening = () => {
-        if (!state.listening) return;
-        state.listening = false;
-        clearVoiceTimers();
-        try { recognition.stop(); } catch (error) { console.warn(error); }
-        el.micBtn.classList.remove("listening");
-        const transcript = state.recognitionTranscript.trim();
-        if (transcript) {
-          const candidates = [{ text: transcript, confidence: .55 }, ...state.recognitionAlternatives]
-            .filter((item, index, array) => item.text && array.findIndex(other => normalize(other.text) === normalize(item.text)) === index);
-          const rankedTranscripts = candidates.map(item => {
-            const sceneScore = rankScenes(item.text)[0]?.score || 0;
-            return { ...item, total: sceneScore * .78 + item.confidence * .22 };
-          }).sort((a, b) => b.total - a.total);
-          const selectedTranscript = rankedTranscripts[0]?.text || transcript;
-          el.questionInput.value = selectedTranscript;
-          setTimeout(askMirror, 420);
-        }
-      };
-
-      const resetSilenceTimer = () => {
-        clearTimeout(state.recognitionSilenceTimer);
-        state.recognitionSilenceTimer = setTimeout(finishListening, VOICE_SILENCE_MS);
-      };
-
-      el.micBtn.addEventListener("click", () => {
-        if (state.sceneRunning) return;
-        if (state.listening) { finishListening(); return; }
-        state.recognitionTranscript = "";
-        state.recognitionAlternatives = [];
-        state.listening = true;
-        recognition.lang = el.speechLanguage.value;
-        clearVoiceTimers();
-        state.recognitionMaxTimer = setTimeout(finishListening, VOICE_MAX_LISTEN_MS);
-        try { recognition.start(); } catch (error) {
-          state.listening = false;
-          clearVoiceTimers();
-          console.warn(error);
-        }
-      });
-
       recognition.addEventListener("start", () => {
+        state.listening = true;
         el.micBtn.classList.add("listening");
-        const fa = el.speechLanguage.value === "fa-IR";
-        setMagicMessage(fa ? "گوش می‌دهم… جمله‌تان را کامل بگویید." : "I am listening… Take your time and finish the question.", fa ? "fa" : "en");
+        if (state.voiceMode === "question") {
+          const fa = state.conversationLanguage === "fa";
+          setMagicMessage(fa ? "گوش می‌دهم… جمله‌تان را کامل بگویید." : "I am listening… Take your time and finish the question.", fa ? "fa" : "en");
+        }
+        updateWakeUi();
       });
 
       recognition.addEventListener("result", event => {
@@ -1489,30 +1778,65 @@
             });
           }
         }
-        state.recognitionTranscript = assembled.join(" ").trim();
-        state.recognitionAlternatives = alternativeCandidates;
-        el.questionInput.value = state.recognitionTranscript;
-        resetSilenceTimer();
-      });
+        const transcript = assembled.join(" ").trim();
 
-      recognition.addEventListener("end", () => {
-        el.micBtn.classList.remove("listening");
-        // Some browsers end a recognition session early. Restart while the longer
-        // listening window is still active, unless we deliberately finished it.
-        if (state.listening) {
-          setTimeout(() => {
-            if (!state.listening) return;
-            try { recognition.start(); } catch (error) { console.warn(error); finishListening(); }
-          }, 250);
+        if (state.voiceMode === "wake") {
+          for (const candidate of [transcript, ...alternativeCandidates.map(item => item.text)]) {
+            const command = wakeCommandFromText(candidate);
+            if (command.matched) {
+              stopVoiceRecognition(true);
+              setTimeout(() => handleWakeCommand(command.lang, command.remainder), 180);
+              return;
+            }
+          }
+          return;
+        }
+
+        if (state.voiceMode === "question") {
+          state.recognitionTranscript = transcript;
+          state.recognitionAlternatives = alternativeCandidates;
+          el.questionInput.value = transcript;
+          clearTimeout(state.recognitionSilenceTimer);
+          state.recognitionSilenceTimer = setTimeout(finishQuestionListening, VOICE_SILENCE_MS);
         }
       });
 
-      recognition.addEventListener("error", event => {
-        if (event.error === "no-speech" && state.listening) return;
+      recognition.addEventListener("end", () => {
         state.listening = false;
-        clearVoiceTimers();
         el.micBtn.classList.remove("listening");
+        if (state.speaking || state.sceneRunning || state.voiceDesiredMode === "idle") return;
+        scheduleVoiceRestart(350);
+      });
+
+      recognition.addEventListener("error", event => {
+        state.listening = false;
+        el.micBtn.classList.remove("listening");
+        if (event.error === "no-speech" || event.error === "aborted") {
+          if (state.voiceDesiredMode !== "idle") scheduleVoiceRestart(450);
+          return;
+        }
+        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+          state.wakeEnabled = false;
+          state.conversationActive = false;
+          stopVoiceRecognition(true);
+          updateWakeUi();
+          showToast("Microphone permission is blocked. Allow microphone access in the browser settings. / دسترسی میکروفون مسدود است.", 7000);
+          return;
+        }
         showToast(`Voice recognition error: ${event.error}`);
+        if (state.voiceDesiredMode !== "idle") scheduleVoiceRestart(900);
+      });
+
+      el.micBtn.addEventListener("click", () => {
+        if (state.sceneRunning) return;
+        if (state.voiceMode === "question" && state.listening) {
+          finishQuestionListening();
+          return;
+        }
+        stopVoiceRecognition(true);
+        const selected = el.speechLanguage.value;
+        const lang = selected === "fa-IR" ? "fa" : selected === "en-US" ? "en" : state.conversationLanguage;
+        startQuestionListening(lang || "fa");
       });
     }
     function bindEvents() {
@@ -1535,6 +1859,7 @@
       el.targetName.addEventListener("change", () => localStorage.setItem(STORAGE.name, getTargetName()));
       el.startCameraBtn.addEventListener("click", startCamera);
       el.startCameraMainBtn.addEventListener("click", startCamera);
+      el.toggleWakeBtn.addEventListener("click", toggleWakeMode);
       el.switchCameraBtn.addEventListener("click", switchCamera);
       el.askBtn.addEventListener("click", askMirror);
       el.suggestYesBtn.addEventListener("click", async () => {
@@ -1548,9 +1873,18 @@
         const lang = state.pendingLanguage;
         hideSuggestion();
         await setMagicMessage(lang === "fa" ? "باشه؛ سؤال دیگری بپرس." : "All right. Ask me another question.", lang, true);
+        if (state.conversationActive) startQuestionListening(lang);
+        else if (state.wakeEnabled) startWakeListening();
       });
       el.questionInput.addEventListener("keydown", event => { if (event.key === "Enter") askMirror(); });
-      el.speechLanguage.addEventListener("change", () => localStorage.setItem(STORAGE.speechLanguage, el.speechLanguage.value));
+      el.speechLanguage.addEventListener("change", () => {
+        localStorage.setItem(STORAGE.speechLanguage, el.speechLanguage.value);
+        if (state.wakeEnabled && !state.conversationActive) {
+          stopVoiceRecognition(false);
+          state.wakeLanguageIndex = 0;
+          scheduleVoiceRestart(350);
+        }
+      });
       el.matchThreshold.addEventListener("input", () => {
         state.matchThreshold = Number(el.matchThreshold.value);
         el.thresholdValue.textContent = state.matchThreshold.toFixed(2);
@@ -1560,13 +1894,14 @@
         resizeOverlay();
         if (state.lastDetections.length) drawDetections(state.lastDetections);
       });
-      window.addEventListener("beforeunload", stopCamera);
+      window.addEventListener("beforeunload", () => { stopVoiceRecognition(true); stopCamera(); });
     }
 
     async function init() {
       restoreSettings();
       bindEvents();
       setupSpeechRecognition();
+      updateWakeUi();
       await loadModels();
     }
     init();
